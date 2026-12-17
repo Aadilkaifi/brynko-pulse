@@ -176,6 +176,8 @@ file that was changed after the build, or built anywhere else, fails the check.
   `sudo pulse install --no-docker` at any time to take that access away; `--docker` gives it back.
 - `--no-journal`: do not let the service read the system journal (see below). The change timeline
   then has no sudo commands or sign-ins, and says so. `--journal` gives the access back.
+- `--logs`: let the service read the web server logs, which [traffic monitors](monitors.md#traffic) need.
+  This is off unless you ask for it. `--no-logs` takes the access away again.
 
 The access choice is remembered in `/etc/brynko-pulse/install.json`, so a later `pulse install` or
 a package upgrade (which runs `pulse install` without options) keeps it. The service can read that
@@ -205,6 +207,10 @@ again is safe: it updates the program and the service in place.
 - **Journal:** the service user joins the `systemd-journal` group, so pulse can read who ran what
   with sudo and who signed in, for the [change timeline](operations.md#changes), and so journal log
   monitors work. pulse only reads the journal. Install with `--no-journal` to leave it out.
+- **Web server logs, only with `--logs`:** the service user joins the group that owns them: `adm` on Debian
+  and Ubuntu, elsewhere the group of `/var/log/nginx`, `/var/log/apache2` or `/var/log/httpd`. Nothing is
+  changed in those folders. `adm` can also read the other system logs and the journal. When a folder
+  belongs to root or is closed to its group, install says so and names it.
 - Log files that the service user cannot read are listed as warnings by install.
 
 ## From source

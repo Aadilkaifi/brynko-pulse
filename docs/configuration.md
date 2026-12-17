@@ -7,7 +7,7 @@ commented starter setup and never overwrites existing files.
 ```
 pulse.yaml        server name, defaults, limits, maintenance windows
 channels.yaml     where alerts go
-secrets.env       passwords and tokens used by channels.yaml (kept private)
+secrets.env       passwords and tokens used by channels and database monitors (kept private)
 monitors/*.yaml   what to watch; every .yaml file in this folder is read
 ```
 

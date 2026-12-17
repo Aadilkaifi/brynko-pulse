@@ -13,9 +13,14 @@ import (
 const APIVersion = 1
 
 // JSON writes v as indented JSON followed by a newline.
-func JSON(w io.Writer, v any) error {
+func JSON(w io.Writer, v any) error { return write(w, v, "  ") }
+
+// CompactJSON writes v on one line, for answers too long to read by eye.
+func CompactJSON(w io.Writer, v any) error { return write(w, v, "") }
+
+func write(w io.Writer, v any, indent string) error {
 	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
+	enc.SetIndent("", indent)
 	enc.SetEscapeHTML(false)
 	return enc.Encode(v)
 }

@@ -38,10 +38,14 @@ func (a Access) Grant(isNew, groupExists, member bool) bool {
 	return isNew || !groupExists || member
 }
 
-// Rights is what the service account was left with, so the next install can keep it.
+// Rights is what the service may read beyond its own files. Install records what it gave, so
+// the next install can keep it.
 type Rights struct {
 	Docker  bool `json:"docker"`
 	Journal bool `json:"journal"`
+	Logs    bool `json:"logs"` // the web server logs
+	// LogsClosed names web server logs, or whole folders of them, that cannot be read although others can.
+	LogsClosed []string `json:"logs_closed,omitempty"`
 }
 
 // InstallOptions controls Install.
@@ -53,10 +57,13 @@ type InstallOptions struct {
 	// Journal is read access to the whole systemd journal (Linux), for the change timeline's sudo
 	// commands and sign-ins and for journal log monitors.
 	Journal Access
-	// ContainerMonitors is how many container monitors are configured, so
+	// Logs is read access to the web server logs (Linux), for traffic monitors. Unlike the two
+	// above it is never given without being asked for; AccessKeep changes nothing.
+	Logs Access
+	// ContainerMonitors is how many monitors use Docker, so
 	// install can warn when they will lack access.
 	ContainerMonitors int
-	// JournalMonitors and LogFiles describe log monitors, so install can warn
+	// JournalMonitors and LogFiles describe log and traffic monitors, so install can warn
 	// about the ones that will not be able to read their source.
 	JournalMonitors int
 	LogFiles        []string

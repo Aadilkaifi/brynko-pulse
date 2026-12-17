@@ -42,6 +42,11 @@ type Deps struct {
 	Services host.ServiceWatcher
 	Docker   *DockerEvents
 	Log      *slog.Logger
+
+	// Traffic receives every request a traffic monitor counts, for the history. May be nil.
+	Traffic TrafficRecorder
+	// Secrets resolve the ${NAME} references a database monitor's login uses.
+	Secrets config.Secrets
 }
 
 // New builds the checker for m, and the alert condition to use when m sets none
@@ -80,6 +85,12 @@ func New(m config.Monitor, d Deps) (Checker, string, error) {
 			started: d.Started}, defaultCondition(m.Type), nil
 	case "log":
 		c, err := newLog(m, d)
+		return c, defaultCondition(m.Type), err
+	case "database":
+		c, err := newDatabase(m, d)
+		return c, defaultCondition(m.Type), err
+	case "traffic":
+		c, err := newTraffic(m, d)
 		return c, defaultCondition(m.Type), err
 	default:
 		return nil, "", fmt.Errorf("unknown monitor type %q", m.Type)

@@ -20,7 +20,10 @@ import (
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 
+	"github.com/Aadilkaifi/brynko-pulse/internal/dbclient"
+	"github.com/Aadilkaifi/brynko-pulse/internal/duration"
 	"github.com/Aadilkaifi/brynko-pulse/internal/rule"
+	"github.com/Aadilkaifi/brynko-pulse/internal/traffic"
 	"github.com/Aadilkaifi/brynko-pulse/schema"
 )
 
@@ -257,7 +260,11 @@ func describe(e *jsonschema.ValidationError, s *compiledSchema) string {
 		}
 		return "must be one of: " + strings.Join(want, ", ")
 	case *kind.Pattern:
-		if d := descriptionAt(s.doc, e.SchemaURL); d != "" {
+		d := descriptionAt(s.doc, e.SchemaURL)
+		if strings.HasSuffix(e.SchemaURL, "/envRef") {
+			return d // what was written may be the secret itself
+		}
+		if d != "" {
 			return fmt.Sprintf("%q is not valid. %s", k.Got, d)
 		}
 	}
@@ -426,6 +433,7 @@ func crossCheck(docs []document, secrets Secrets, r *Result) {
 					r.Errors = append(r.Errors, issueAt(d, append(base, "json_expect"), "json_expect: "+err.Error()))
 				}
 			}
+			checkTypeFields(d, base, mon, r)
 			if heal, ok := mon["heal"].(map[string]any); ok {
 				if t, _ := mon["type"].(string); len(HealSteps(t)) == 0 {
 					r.Errors = append(r.Errors, issueAt(d, append(base, "heal"), fmt.Sprintf(
@@ -493,6 +501,64 @@ func crossCheck(docs []document, secrets Secrets, r *Result) {
 					fmt.Sprintf("%s is not set. Add it to %s in the config folder.", m[1], SecretsFile)))
 			}
 		})
+	}
+}
+
+// checkTypeFields checks what the schema cannot say about the fields of one type.
+func checkTypeFields(d document, base []string, mon map[string]any, r *Result) {
+	wrong := func(field, msg string) {
+		r.Errors = append(r.Errors, issueAt(d, append(append([]string{}, base...), field), field+": "+msg))
+	}
+	switch mon["type"] {
+	case "traffic":
+		if text, ok := mon["window"].(string); ok {
+			if w, err := duration.Parse(text); err == nil && w < time.Minute {
+				wrong("window", "must be at least 1m, to have requests to judge")
+			}
+		}
+		raw, err := json.Marshal(mon["format"])
+		var f traffic.Format
+		if err == nil {
+			err = json.Unmarshal(raw, &f)
+		}
+		if err == nil {
+			err = f.Validate()
+		}
+		if err != nil {
+			wrong("format", err.Error())
+			return
+		}
+		for _, field := range []string{"alert_when", "clear_when"} {
+			text, _ := mon[field].(string)
+			if c, err := rule.Parse(text); err == nil && (c.Metric == "typical_ms" || c.Metric == "slow_ms") && !f.Timed() {
+				wrong(field, c.Metric+" needs the response time, and format does not say where it is (took)")
+			}
+		}
+	case "database":
+		engine, _ := mon["engine"].(string)
+		_, hasQuery := mon["query"]
+		_, hasKey := mon["key"]
+		_, hasUser := mon["user"]
+		if engine == dbclient.Redis {
+			if hasQuery {
+				wrong("query", "redis has no queries; use key to watch the length of a list or a stream")
+			}
+			if db, ok := mon["database"].(string); ok && strings.Trim(db, "0123456789") != "" {
+				wrong("database", "for redis this is the number of the database, such as 0")
+			}
+			return
+		}
+		if hasKey {
+			wrong("key", "only redis has keys; use query to watch a number from "+engine)
+		}
+		if !hasUser {
+			r.Errors = append(r.Errors, issueAt(d, base, "missing required field: user (the login to use, one that can only read)"))
+		}
+		if query, _ := mon["query"].(string); hasQuery {
+			if err := dbclient.CheckQuery(engine, query); err != nil {
+				wrong("query", err.Error())
+			}
+		}
 	}
 }
 

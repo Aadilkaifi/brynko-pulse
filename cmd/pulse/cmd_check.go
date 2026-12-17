@@ -156,7 +156,7 @@ func testMonitor(cfg *config.Config, id, dataDir string, p platform.Platform, st
 func checkMonitor(ctx context.Context, cfg *config.Config, m config.Monitor, dataDir string, p platform.Platform) (monitorTest, error) {
 	eff := m.Effective(cfg.Defaults)
 	chk, defaultAlert, err := monitor.New(eff, monitor.Deps{Platform: p, DataDir: dataDir,
-		OutputLimit: cfg.Limits.CommandOutputBytes, Started: time.Now()})
+		OutputLimit: cfg.Limits.CommandOutputBytes, Started: time.Now(), Secrets: cfg.Secrets})
 	if err != nil {
 		return monitorTest{}, err
 	}
@@ -168,27 +168,27 @@ func checkMonitor(ctx context.Context, cfg *config.Config, m config.Monitor, dat
 	if err != nil {
 		return monitorTest{}, err
 	}
+	res := monitorTest{Monitor: eff.ID, Type: eff.Type, Values: rule.Values{}, Condition: alertC.Raw}
+	if t, ok := chk.(monitor.Tester); ok {
+		if err := t.Test(ctx); err != nil {
+			res.WouldAlert, res.Detail = true, "check failed: "+err.Error()
+			return res, nil
+		}
+	}
 	values, err := chk.Check(ctx)
 	if errors.Is(err, monitor.ErrNotReady) { // measured between two samples, such as cpu
 		time.Sleep(time.Second)
 		values, err = chk.Check(ctx)
 	}
-	res := monitorTest{Monitor: eff.ID, Type: eff.Type, Values: values, Condition: alertC.Raw}
-	if res.Values == nil {
-		res.Values = rule.Values{}
+	if values != nil {
+		res.Values = values
 	}
-	switch {
-	case errors.Is(err, monitor.ErrNotReady):
+	if errors.Is(err, monitor.ErrNotReady) {
 		res.Detail = "this monitor follows new events while pulse runs, so a one-off test has nothing to measure"
-	case err != nil:
-		res.WouldAlert, res.Detail = true, "check failed: "+err.Error()
-	default:
-		if res.WouldAlert, err = alertC.Eval(values); err != nil {
-			res.WouldAlert, res.Detail = true, err.Error()
-		} else {
-			res.Detail = monitor.Describe(eff.Type, alertC, values)
-		}
+		return res, nil
 	}
+	verdict := monitor.Judge(eff.Type, chk, alertC, nil, values, err)
+	res.WouldAlert, res.Detail = verdict.Bad, verdict.Detail
 	return res, nil
 }
 

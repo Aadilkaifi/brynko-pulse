@@ -31,11 +31,23 @@ func (Platform) PrepareCommand(cmd *exec.Cmd) error {
 	}
 	cred, err := accountCredential(serviceUser)
 	if err != nil {
-		return fmt.Errorf("command checks never run as root, and the %s account is not set up (%v). Install pulse first with: sudo pulse install", serviceUser, err)
+		return fmt.Errorf("pulse never runs programs as root, and the %s account is not set up (%v). Install pulse first with: sudo pulse install", serviceUser, err)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	cmd.Env = commandEnv
+	// The service's own folder. The administrator's may be closed to the account, and psql says
+	// so before it says anything about the database.
+	cmd.Dir = "/"
 	return nil
+}
+
+// OpenLog needs nothing special: on Linux an open file can be renamed and removed.
+func (Platform) OpenLog(path string) (*os.File, error) { return os.Open(path) }
+
+// ProgramDirs are where the distributions and the engines' own packages put their programs.
+func (Platform) ProgramDirs() []string {
+	return []string{"/usr/local/bin", "/usr/bin", "/usr/lib/postgresql/*/bin", "/usr/pgsql-*/bin",
+		"/usr/local/mysql/bin", "/usr/local/pgsql/bin"}
 }
 
 func accountCredential(name string) (*syscall.Credential, error) {

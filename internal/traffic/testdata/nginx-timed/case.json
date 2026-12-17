@@ -1,0 +1,33 @@
+{
+ "format": {
+  "v": 1,
+  "kind": "fields",
+  "sep": " ",
+  "base": "start",
+  "time": {
+   "at": 3,
+   "as": "clf"
+  },
+  "request": {
+   "at": 4
+  },
+  "status": {
+   "at": 5
+  },
+  "took": {
+   "at": 9,
+   "unit": "s",
+   "prefix": "rt="
+  }
+ },
+ "options": {
+  "step": 60,
+  "page_step": 900,
+  "since": 1797330540,
+  "tz_seconds": 0,
+  "ignore": [
+   "/health",
+   "/images/*"
+  ]
+ }
+}

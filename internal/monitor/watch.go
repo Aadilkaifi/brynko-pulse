@@ -7,8 +7,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -160,30 +160,16 @@ func ListContainers(ctx context.Context) ([]string, error) {
 	if runtime.GOOS == "windows" {
 		return nil, nil
 	}
-	if _, err := os.Stat("/var/run/docker.sock"); err != nil {
+	list, err := runningContainers(ctx, DockerClient(10*time.Second))
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json", nil)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := DockerClient(10 * time.Second).Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("cannot reach Docker (is this user in the docker group?): %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, errStatus(resp.Status)
-	}
-	var list []struct{ Names []string }
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&list); err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, c := range list {
-		if len(c.Names) > 0 {
-			out = append(out, strings.TrimPrefix(c.Names[0], "/"))
-		}
+	out := make([]string, len(list))
+	for i, c := range list {
+		out[i] = c.Name
 	}
 	return out, nil
 }

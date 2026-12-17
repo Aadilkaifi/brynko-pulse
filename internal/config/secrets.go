@@ -45,6 +45,18 @@ func (s Secrets) Resolve(ref string) string {
 	return ref
 }
 
+// Require is Resolve with an error, naming the secret, when it is not set.
+func (s Secrets) Require(ref string) (string, error) {
+	if m := envRef.FindStringSubmatch(ref); m != nil {
+		v, set := s.Lookup(m[1])
+		if !set {
+			return "", fmt.Errorf("%s is not set. Set it with: sudo pulse secret set %s", m[1], m[1])
+		}
+		return v, nil
+	}
+	return ref, nil
+}
+
 // SecretsPath is where secrets.env lives inside dir.
 func SecretsPath(dir string) string { return filepath.Join(dir, SecretsFile) }
 

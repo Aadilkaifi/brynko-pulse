@@ -41,6 +41,21 @@ monitors: []
 #    window: 1m                     # count matching lines over the last minute
 #    alert_when: matches > 20       # journal: source: { journal: nginx }; Windows: { eventlog: Application }
 #
+#  - id: shop-traffic                 # too many requests fail, read from the access log
+#    type: traffic                  # needs: sudo pulse install --logs
+#    source: { file: /var/log/nginx/access.log }   # or { container: my-web }
+#    format: { v: 1, kind: fields, time: { at: 3 }, request: { at: 4 }, status: { at: 5 } }
+#    ignore: ["/health"]
+#    alert_when: error_pct > 2
+#    for: 5m
+#
+#  - id: replica                      # a database replica falls behind
+#    type: database                 # postgres, mysql, mariadb or redis
+#    engine: postgres
+#    user: pulse_read               # a login that can only read
+#    password: ${PULSE_DB_PASSWORD} # set it with: sudo pulse secret set PULSE_DB_PASSWORD
+#    alert_when: replica_delay_s > 5m
+#
 #  - id: backup-file                  # a file stops being updated
 #    type: file
 #    path: /backups/latest.tar.gz

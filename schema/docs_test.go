@@ -64,7 +64,14 @@ func typeOf(p node) string {
 	if enum, ok := p["enum"].([]any); ok {
 		parts := make([]string, len(enum))
 		for i, e := range enum {
-			parts[i] = fmt.Sprintf("`%v`", e)
+			switch e {
+			case " ":
+				parts[i] = "space"
+			case "\t":
+				parts[i] = "tab"
+			default:
+				parts[i] = "`" + strings.ReplaceAll(fmt.Sprint(e), "|", `\|`) + "`"
+			}
 		}
 		return strings.Join(parts, " \\| ")
 	}
@@ -111,6 +118,9 @@ func table(b *bytes.Buffer, props node, required []any) {
 		def := ""
 		if d, ok := p["default"]; ok {
 			def = fmt.Sprintf("`%v`", d)
+			if d == " " {
+				def = "space"
+			}
 		}
 		yes := ""
 		if req[k] {
@@ -234,6 +244,8 @@ func renderConfigDocs(t *testing.T) []byte {
 	section(&b, d, "healStep", "healStep")
 	b.WriteString("Each step has exactly one of `restart_service`, `restart_container` or `run`. `ssl`, `file` and " +
 		"`heartbeat` monitors cannot have `heal`. See [self-healing.md](self-healing.md).\n\n")
+	section(&b, d, "logFormat", "logFormat")
+	section(&b, d, "logField", "logField")
 	return bytes.TrimRight(b.Bytes(), "\n")
 }
 

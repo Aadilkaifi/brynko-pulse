@@ -230,3 +230,122 @@ Alerts when a job stops checking in. The job runs `pulse ping <id>` each time it
 # at the end of the backup script, run as root or as a member of the brynko-pulse group
 pulse ping nightly-backup
 ```
+
+## `traffic`
+
+Requests, errors and response times, read from a web server's access log. pulse follows the log as
+the `log` monitor does (rotation is handled) and adds up the requests of the last minutes.
+
+- **Sources:** `file: /var/log/nginx/shop.log`, or `container: shop-web` for a container that writes
+  its requests to its own log (Linux only, through Docker, like container monitors).
+- **Values:** `requests_per_min`, `requests` (in the window), `errors` (answered with 500 or above),
+  `error_pct` (their share), `typical_ms` (half of the requests are faster) and `slow_ms` (95 of 100
+  are faster). The last two need a response time in the log (`took`).
+- **Default condition:** `error_pct > 5`.
+
+```yaml
+- id: shop-traffic
+  type: traffic
+  source: { file: /var/log/nginx/shop.log }
+  format:                              # nginx's usual "combined" line, with the response time added at the end
+    v: 1
+    kind: fields
+    time: { at: 3, as: clf }
+    request: { at: 4 }
+    status: { at: 5 }
+    took: { at: -1, unit: s }
+  ignore: ["/health", "/images/*"]     # optional: these do not count
+  window: 5m                           # optional: what the values cover
+  min_requests: 20                     # optional
+  alert_when: error_pct > 2
+  for: 5m
+```
+
+`format` says where the values are in a line. `kind: fields` counts values from 0; with spaces
+between them, a `"quoted"` or `[bracketed]` value is one value. `kind: json` takes the names of the
+fields (`key`), and `kind: w3c` is the form IIS writes. Every field of it is in the
+[configuration reference](config-reference.md#logformat). To see whether it fits the log, run
+`sudo pulse test monitor <id>`: it reads the last lines of the file.
+
+With fewer than `min_requests` in the window, `error_pct`, `typical_ms` and `slow_ms` are not
+judged, since one error in three requests says little. The monitor then counts as well and says why.
+`requests` and `requests_per_min` are always judged, once pulse has followed the log for a whole
+window.
+
+When `error_pct` or `errors` alerts, the message names up to five pages with the most errors. A page
+is a path without its query, in which numbers, IDs and tokens are replaced by `*`
+(`/orders/48213` is `/orders/*`). pulse never stores, logs or sends a visitor's address, a query
+string or a line of the log.
+
+Web server logs are usually closed to other accounts. `sudo pulse install --logs` lets pulse read
+them (see [Install](install.md#install-options)).
+
+## `database`
+
+A PostgreSQL, MySQL, MariaDB or Redis database: whether it answers, its connections, its
+replication, and a number you choose. It needs a login, which you make for pulse and which should
+only be able to read.
+
+pulse asks with the engine's own client program: `psql`, `mysql` or `mariadb`, or `redis-cli`. It must
+be on this server (packages `postgresql-client`, `mysql-client`, `mariadb-client`, `redis-tools` on
+Debian and Ubuntu); the monitor says so when it is missing. The password goes to that program in its
+environment, never in its arguments. Sessions are read-only and a statement may take 10 seconds.
+
+- **Values:** `up`, `connections`, `connections_pct` (of the most the database allows), `value`, and on a
+  replica `replicating` and `replica_delay_s` (seconds; `replica_delay_s > 5m` works too). `error` says
+  why it does not answer.
+- **Default condition:** `up == 0`. `host` defaults to `127.0.0.1` and `port` to the engine's usual port.
+
+```yaml
+- id: shop-db-2
+  type: database
+  engine: postgres                     # postgres, mysql, mariadb or redis
+  host: 127.0.0.1
+  user: pulse_read
+  password: ${SHOP_DB_2_PASSWORD}      # set it with: sudo pulse secret set SHOP_DB_2_PASSWORD
+  database: shop
+  alert_when: replica_delay_s > 60
+
+- id: waiting-orders
+  type: database
+  engine: mysql
+  user: pulse_read
+  password: ${SHOP_DB_PASSWORD}
+  database: shop
+  query: "SELECT count(*) FROM orders WHERE state = 'waiting'"
+  alert_when: value > 500
+
+- id: mail-queue
+  type: database
+  engine: redis
+  password: ${REDIS_PASSWORD}
+  key: queues:mail                     # a list or a stream; its length is the value
+  alert_when: value > 1000
+  for: 10m
+```
+
+`query` is one statement that starts with `SELECT` or `WITH` and gives one number, at most 2000
+characters. It cannot hold comments, backslashes, `$` or `INTO`.
+
+A login for pulse:
+
+```sql
+-- PostgreSQL; pg_monitor shows how a replica is connected
+CREATE ROLE pulse_read LOGIN PASSWORD '...';
+GRANT pg_monitor TO pulse_read;
+GRANT SELECT ON orders TO pulse_read;  -- only what your query reads
+
+-- MySQL and MariaDB; REPLICATION CLIENT shows the replication state. On MariaDB 10.5 and newer
+-- that is SLAVE MONITOR
+CREATE USER 'pulse_read'@'127.0.0.1' IDENTIFIED BY '...';
+GRANT REPLICATION CLIENT ON *.* TO 'pulse_read'@'127.0.0.1';
+GRANT SELECT ON shop.orders TO 'pulse_read'@'127.0.0.1';
+```
+
+How far a replica is behind:
+
+- **PostgreSQL:** 0 when it is connected to its primary and has replayed everything it received, so a
+  quiet primary never looks like a slow replica. Otherwise the age of the last change it replayed.
+- **MySQL and MariaDB:** what the server reports (`SHOW REPLICA STATUS`). When replication has stopped
+  there is no number, and a monitor that judges the delay alerts with that reason.
+- **Redis:** 0 while the link to its primary is up, else how long it has been down.

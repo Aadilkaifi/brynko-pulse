@@ -5,3 +5,5 @@
 *.ps1 text eol=crlf
 *.png binary
 *.ico binary
+# Sample access logs, compared byte for byte; some lines end in CRLF on purpose.
+internal/traffic/testdata/** -text

@@ -288,6 +288,9 @@ func (Platform) ReloadService(context.Context) (bool, error) {
 	return true, nil
 }
 
+// Rights is nil: on Windows the service account has no such choices.
+func (Platform) Rights() *host.Rights { return nil }
+
 // StartCommand is how a person starts the installed service by hand.
 func (Platform) StartCommand() string { return "Start-Service " + host.ServiceName }
 

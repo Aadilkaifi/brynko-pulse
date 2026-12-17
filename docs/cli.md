@@ -15,7 +15,7 @@ Every command that prints data accepts `--json`; that output is a versioned cont
 - [`pulse suggest`](#pulse-suggest): List what a monitor could watch here: filesystems, services, containers, ports
 - [`pulse add`](#pulse-add): Add a monitor with one command
 - [`pulse config`](#pulse-config): Show or change the configuration, one file at a time
-- [`pulse secret`](#pulse-secret): Store or remove a secret used by channels
+- [`pulse secret`](#pulse-secret): Store or remove a secret used by channels and database monitors
 - [`pulse test`](#pulse-test): Send a test alert, or run one monitor once
 
 ### pulse init
@@ -179,7 +179,7 @@ Flags:
 ### pulse secret
 
 ```text
-Store or remove a secret used by channels.
+Store or remove a secret used by channels and database monitors.
 
 Usage:
   pulse secret set <NAME> | secret delete <NAME> [flags]
@@ -253,12 +253,16 @@ Flags:
     	let the service read the system journal again after --no-journal (Linux)
   -json
     	print JSON
+  -logs
+    	let the service read the web server logs, for traffic monitors. Off unless asked for; kept by later installs and upgrades (Linux)
   -no-discover
     	on a first install, do not add monitors for what discover finds
   -no-docker
     	do not let the service use Docker; container monitors will not work. Kept by later installs and upgrades (Linux)
   -no-journal
     	do not let the service read the system journal; the change timeline will miss sudo commands and sign-ins. Kept by later installs and upgrades (Linux)
+  -no-logs
+    	take that access away again (Linux)
 ```
 
 ### pulse uninstall
@@ -342,11 +346,24 @@ reading for a day, 15-minute averages for 14 days, hourly averages for 90 days. 
 the span; the finest detail that covers it is shown. A disk that has grown steadily is given
 the date it will be full at that rate, when that is within 90 days.
 
+  pulse trends --monitors all          what every monitor read over the same time: its main value, such as
+                                       a website's response time, and how much of the time it was well
+  pulse trends --monitors shop,db      only these; db:connections and db:replica_delay_s are the other
+                                       values of a database monitor
+  pulse trends --containers            CPU and memory of every container (Linux, with access to Docker)
+  pulse trends --containers=api,db     only of these
+
+While pulse is stopped nothing is recorded. Such a time has no points; it does not count as a problem.
+
 Flags:
+  -containers
+    	also show what containers used: all, or --containers=name,name
   -data string
     	where state and alert history are kept (default "/var/lib/brynko-pulse")
   -json
     	print JSON
+  -monitors string
+    	also show what monitors read: all, or their ids separated by commas
   -since string
     	how far back to look, for example 6h, 7d or 30d (at most 90d) (default "24h")
 ```

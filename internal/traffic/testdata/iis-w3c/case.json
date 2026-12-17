@@ -1,0 +1,18 @@
+{
+ "format": {
+  "v": 1,
+  "kind": "w3c",
+  "columns": [
+   "date",
+   "time",
+   "cs-method"
+  ]
+ },
+ "options": {
+  "step": 60,
+  "page_step": 900,
+  "since": 0,
+  "tz_seconds": 0,
+  "ignore": []
+ }
+}

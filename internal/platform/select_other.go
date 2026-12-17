@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"time"
 
@@ -36,6 +37,7 @@ func (unsupported) CheckConfigSecure(string) error      { return nil }
 func (unsupported) SecureConfig(string) error           { return nil }
 func (unsupported) CheckSecretFile(string) error        { return nil }
 func (unsupported) PrepareCommand(*exec.Cmd) error      { return nil }
+func (unsupported) ProgramDirs() []string               { return nil }
 func (unsupported) NewServiceWatcher(context.Context, *slog.Logger) (host.ServiceWatcher, error) {
 	return nil, errOS
 }
@@ -45,6 +47,7 @@ func (unsupported) ReloadService(context.Context) (bool, error)                {
 func (unsupported) RunAsService(host.ServiceFunc) (bool, error) {
 	return false, nil
 }
+func (unsupported) Rights() *host.Rights                           { return nil }
 func (unsupported) StartCommand() string                           { return "pulse run" }
 func (unsupported) ChangeSources(*slog.Logger) []host.ChangeSource { return nil }
 func (unsupported) ConfigFiles() []string                          { return nil }
@@ -60,6 +63,7 @@ func (unsupported) Install(context.Context, host.InstallOptions) (host.InstallRe
 func (unsupported) Uninstall(context.Context, host.UninstallOptions) (host.UninstallResult, error) {
 	return host.UninstallResult{}, errOS
 }
+func (unsupported) OpenLog(string) (*os.File, error) { return nil, errOS }
 func (unsupported) Service(context.Context, string) (host.Service, error) {
 	return host.Service{}, errOS
 }

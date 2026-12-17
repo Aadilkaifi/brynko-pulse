@@ -155,6 +155,24 @@ var Catalog = []TypeInfo{
 			{Name: "health", Kind: "text", Label: "Health", Options: []string{"healthy", "unhealthy", "starting"},
 				Help: "Only when the container has a health check."},
 		}},
+	{Type: "database", Label: "Database", Group: "Apps",
+		Summary: "A PostgreSQL, MySQL, MariaDB or Redis database: connections, replication and a number you choose.",
+		Help: "pulse signs in with the login you give, which should be one that can only read, and asks with the engine's " +
+			"own client program (psql, mysql or mariadb, redis-cli), so that must be on this server. Every session is " +
+			"read-only and each statement may take 10 seconds. With a query or a Redis key you can watch a number of your own, " +
+			"such as the jobs waiting in a queue.",
+		Target: "host", Main: []string{"engine", "host", "port", "user", "password", "database", "query", "key"},
+		Default: "up == 0", Extra: "error",
+		Values: []ValueInfo{
+			flag("up", "Answering", "Yes when it lets pulse in and answers."),
+			num("connections", "Connections", "", "Open now, pulse's own included."),
+			num("connections_pct", "Connections used", "%", "Of the most it allows."),
+			flag("replicating", "Replicating", "Yes while it receives changes from its primary. Only on a replica."),
+			{Name: "replica_delay_s", Kind: "duration", Label: "Behind its primary",
+				Help: "How old the newest change is that this replica has. 0 when it has everything. Only on a replica."},
+			num("value", "Value", "", "The number the query gives, or the length of the Redis key. Only when one is set."),
+			{Name: "error", Kind: "text", Label: "Reason", Help: "Why it does not answer. Only when it does not."},
+		}},
 	{Type: "process", Label: "Process", Group: "Apps", Summary: "A running program, found by its name.",
 		Help: "Counts the running processes with this name, as ps shows it (on Linux a process whose command line " +
 			"contains it also counts). Alerts when none is running.",
@@ -200,6 +218,20 @@ var Catalog = []TypeInfo{
 		Values: []ValueInfo{
 			flag("open", "Accepting connections", ""),
 			num("latency_ms", "Connect time", "ms", ""),
+		}},
+	{Type: "traffic", Label: "Website traffic", Group: "Network",
+		Summary: "Requests, errors and response times, from a web server's access log.",
+		Help: "Follows the access log of a web server or a container and counts its requests over the last minutes. It needs " +
+			"to know how a line of the log is written (format). With few requests the share of errors and the response " +
+			"times are not judged. No visitor address, query string or line of the log is kept.",
+		Main: []string{"source", "format", "ignore", "window", "min_requests"}, Default: "error_pct > 5", StarterFor: "5m",
+		Values: []ValueInfo{
+			num("error_pct", "Failed requests", "%", "The share answered with 500 or above."),
+			num("errors", "Errors", "", "Requests answered with 500 or above, over the window."),
+			num("requests_per_min", "Requests a minute", "", ""),
+			num("requests", "Requests", "", "Counted over the window."),
+			num("typical_ms", "Typical response time", "ms", "Half of the requests are faster. Only when the log has response times."),
+			num("slow_ms", "Slow response time", "ms", "95 of 100 requests are faster. Only when the log has response times."),
 		}},
 	{Type: "file", Label: "File", Group: "Files and logs", Summary: "A file's age and size.",
 		Help:    "For example a nightly backup: alert when the file is older than a day and a bit.",

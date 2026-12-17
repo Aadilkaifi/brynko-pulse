@@ -73,6 +73,7 @@ func TestValidate(t *testing.T) {
 		{name: "missing pulse.yaml", files: base(map[string]string{PulseFile: ""}), wantErr: "pulse.yaml is missing", wantFile: PulseFile},
 		{name: "unknown field", files: base(map[string]string{PulseFile: validPulse + "sever_name: x\n"}), wantErr: "unknown field: sever_name", wantLine: 5},
 		{name: "valid fields not reported when branch fails", files: base(map[string]string{ChannelsFile: strings.Replace(validChannels, "${PULSE_TEST_PASSWORD}", "hunter2", 1)}), wantErr: "secrets.env", wantNot: "unknown field"},
+		{name: "a secret written out is not repeated", files: base(map[string]string{ChannelsFile: strings.Replace(validChannels, "${PULSE_TEST_PASSWORD}", "hunter2", 1)}), wantErr: "Secrets are never written here", wantNot: "hunter2"},
 		{name: "literal secret rejected", files: base(map[string]string{ChannelsFile: strings.Replace(validChannels, "${PULSE_TEST_PASSWORD}", "hunter2", 1)}), wantErr: "secrets.env", wantFile: ChannelsFile, wantLine: 7},
 		{name: "bad condition", files: base(map[string]string{"monitors/system.yaml": strings.Replace(validMonitors, "used_percent > 85", "used percent is high", 1)}), wantErr: "One comparison", wantLine: 5},
 		{name: "disk needs path", files: base(map[string]string{"monitors/system.yaml": strings.Replace(validMonitors, "    path: /\n", "", 1)}), wantErr: "missing required field: path"},
@@ -120,6 +121,38 @@ func TestValidate(t *testing.T) {
 		{name: "watchdog url is https", files: base(map[string]string{PulseFile: validPulse + "watchdog:\n  key: ${K}\n  url: http://relay.example.com\n"}), wantErr: "an https:// address"},
 		{name: "heal attempts are bounded", files: base(map[string]string{"monitors/x.yaml": "monitors:\n  - id: web\n    type: service\n    service: nginx\n    heal:\n      steps:\n        - restart_service: [nginx]\n      attempts: 50\n"}), wantErr: "maximum"},
 		{name: "heal unknown field", files: base(map[string]string{"monitors/x.yaml": "monitors:\n  - id: web\n    type: service\n    service: nginx\n    heal:\n      action: restart\n      steps:\n        - restart_service: [nginx]\n"}), wantErr: "unknown field: action"},
+	}
+
+	traffic := "monitors:\n  - id: t\n    type: traffic\n    source: {file: /var/log/nginx/shop.log}\n" +
+		"    format: {v: 1, kind: fields, time: {at: 3}, request: {at: 4}, status: {at: 5}, took: {at: -1}}\n"
+	database := "monitors:\n  - id: db\n    type: database\n    engine: postgres\n    user: pulse_read\n    password: ${PULSE_TEST_PASSWORD}\n"
+	for _, c := range []struct{ name, text, wantErr, wantNot string }{
+		{"traffic, window too short", traffic + "    window: 8s\n", "window: must be at least 1m", ""},
+		{"traffic", traffic + "    ignore: [/health]\n    window: 10m\n    min_requests: 5\n    alert_when: slow_ms > 2000\n", "", ""},
+		{"traffic from a container", strings.Replace(traffic, "file: /var/log/nginx/shop.log", "container: shop-web", 1), "", ""},
+		{"traffic needs a format", "monitors:\n  - id: t\n    type: traffic\n    source: {file: /x}\n", "missing required field: format", ""},
+		{"traffic has one source", strings.Replace(traffic, "{file: /var/log/nginx/shop.log}", "{file: /x, container: y}", 1), "maxProperties", ""},
+		{"traffic source is not the journal", strings.Replace(traffic, "file: /var/log/nginx/shop.log", "journal: nginx", 1), "unknown field: journal", ""},
+		{"traffic format is checked", strings.Replace(traffic, "time: {at: 3}, ", "", 1), "format: the log needs at least a time and a status", ""},
+		{"traffic format from a newer version", strings.Replace(traffic, "v: 1", "v: 2", 1), "value must be 1", ""},
+		{"traffic response times need a place", strings.Replace(traffic, ", took: {at: -1}", "", 1) + "    alert_when: slow_ms > 10\n", "slow_ms needs the response time", ""},
+		{"database", database + "    host: 127.0.0.1\n    port: 5432\n    database: shop\n    query: \"SELECT count(*) FROM orders;\"\n    alert_when: value > 10\n", "", ""},
+		{"database password is a reference", strings.Replace(database, "${PULSE_TEST_PASSWORD}", "hunter2", 1), "Secrets are never written here", "hunter2"},
+		{"database query reads", database + "    query: DELETE FROM orders\n", "query: the query must start with SELECT or WITH", ""},
+		{"database needs a user", "monitors:\n  - id: db\n    type: database\n    engine: mysql\n", "missing required field: user", ""},
+		{"database key is for redis", database + "    key: queue\n", "key: only redis has keys", ""},
+		{"redis", "monitors:\n  - id: q\n    type: database\n    engine: redis\n    database: \"0\"\n    key: queues:default\n    alert_when: value > 100\n", "", ""},
+		{"redis has no query", "monitors:\n  - id: q\n    type: database\n    engine: redis\n    query: SELECT 1\n", "query: redis has no queries", ""},
+	} {
+		tests = append(tests, struct {
+			name     string
+			files    map[string]string
+			wantErr  string
+			wantFile string
+			wantLine int
+			wantWarn string
+			wantNot  string
+		}{name: c.name, files: base(map[string]string{"monitors/x.yaml": c.text}), wantErr: c.wantErr, wantNot: c.wantNot})
 	}
 
 	for _, tc := range tests {

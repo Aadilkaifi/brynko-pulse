@@ -1,0 +1,31 @@
+{
+ "format": {
+  "v": 1,
+  "kind": "fields",
+  "sep": " ",
+  "base": "bracket",
+  "time": {
+   "at": 0,
+   "as": "clf"
+  },
+  "request": {
+   "at": -1
+  },
+  "status": {
+   "at": 4
+  },
+  "took": {
+   "at": 3,
+   "split": "/",
+   "part": -1,
+   "unit": "ms"
+  }
+ },
+ "options": {
+  "step": 60,
+  "page_step": 900,
+  "since": 0,
+  "tz_seconds": 3600,
+  "ignore": []
+ }
+}

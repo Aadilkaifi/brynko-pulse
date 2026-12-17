@@ -45,18 +45,35 @@ func NewRecorder(dir string, src Source, disks func() []string, log *slog.Logger
 	return r, nil
 }
 
-// Run records until ctx ends, at the start of each minute.
-func (r *Recorder) Run(ctx context.Context) {
+// Run records until ctx ends, at the start of each minute, and then calls each of also.
+func (r *Recorder) Run(ctx context.Context, also ...func(context.Context, time.Time)) {
 	for {
-		now := time.Now()
-		wait := now.Truncate(time.Minute).Add(time.Minute).Sub(now)
+		at, ok := nextMinute(ctx)
+		if !ok {
+			return
+		}
+		if err := r.Record(at); err != nil {
+			r.log.Warn("trends: reading not recorded", "error", err.Error())
+		}
+		for _, f := range also {
+			f(ctx, at)
+		}
+	}
+}
+
+// nextMinute waits for the start of the next minute and returns the time then. A timer can
+// fire a little before it where the system's clock is being adjusted, which would give the
+// reading to the minute before; what is left is waited for too.
+func nextMinute(ctx context.Context) (time.Time, bool) {
+	next := time.Now().Truncate(time.Minute).Add(time.Minute)
+	for wait := time.Until(next); ; {
 		select {
 		case <-ctx.Done():
-			return
-		case at := <-time.After(wait):
-			if err := r.Record(at); err != nil {
-				r.log.Warn("trends: reading not recorded", "error", err.Error())
-			}
+			return time.Time{}, false
+		case <-time.After(wait):
+		}
+		if wait = time.Until(next); wait <= 0 || wait > time.Second { // more: the clock was set back
+			return time.Now(), true
 		}
 	}
 }
