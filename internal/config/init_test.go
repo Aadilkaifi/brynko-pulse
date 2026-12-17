@@ -83,7 +83,7 @@ func TestSanitizeServerName(t *testing.T) {
 // or first-time users copy broken config.
 func TestCommentedExamplesAreValid(t *testing.T) {
 	for _, v := range []string{"PULSE_SMTP_PASSWORD", "PULSE_TELEGRAM_TOKEN", "PULSE_SLACK_WEBHOOK",
-		"PULSE_WHATSAPP_TOKEN", "PULSE_WEBHOOK_SECRET", "PULSE_BRYNKO_KEY"} {
+		"PULSE_WHATSAPP_TOKEN", "PULSE_WEBHOOK_SECRET", "PULSE_BRYNKO_KEY", "PULSE_DB_PASSWORD"} {
 		t.Setenv(v, "x")
 	}
 	src := filepath.Join("..", "..", "examples")

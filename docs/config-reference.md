@@ -138,7 +138,7 @@ Each file has a `monitors` list. Every monitor has:
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `id` | id | yes |  | Unique name, used by status, history, silences and ping. |
-| `type` | `cpu` \| `memory` \| `load` \| `swap` \| `disk` \| `service` \| `container` \| `process` \| `port` \| `http` \| `ssl` \| `log` \| `file` \| `command` \| `heartbeat` | yes |  | What to watch; each type adds its own fields below. |
+| `type` | `cpu` \| `memory` \| `load` \| `swap` \| `disk` \| `service` \| `container` \| `process` \| `port` \| `http` \| `ssl` \| `log` \| `file` \| `command` \| `heartbeat` \| `traffic` \| `database` | yes |  | What to watch; each type adds its own fields below. |
 | `alert_when` | condition (`metric > value`) |  |  | The comparison that means something is wrong. Some types have a default. |
 | `clear_when` | condition (`metric > value`) |  |  | When the problem counts as over, and pulse sends a resolved message. Set a lower level than the alert (alert above 85%, back to normal below 80%) so it does not flip back and forth around one value. Empty: as soon as alert_when is no longer true. |
 | `cooldown` | duration (30s, 5m, 2h, 1d) |  |  | While the problem lasts, the alert is sent again this often, until it is over. Empty: the server's default (defaults.cooldown). |
@@ -257,6 +257,29 @@ Exactly one of `host`, `file`.
 | `expect_every` | duration (30s, 5m, 2h, 1d) | yes |  | How often the job runs, for example 1d for a nightly job. |
 | `grace` | duration (30s, 5m, 2h, 1d) |  | `1m` | Extra time allowed before it counts as late. |
 
+### Monitor type `traffic`
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `format` | [logFormat](#logformat) | yes |  | Where the time, the request, the result and the response time are in a line. |
+| `source` | object | yes |  | Exactly one of: file (the path of the web server's access log), container (a container that writes its requests to its own log). |
+| `ignore` | list of string |  |  | Paths that do not count, for example ["/health", "/images/*"]. A * is only used at the end, for everything that starts like this. |
+| `min_requests` | integer |  | `20` | With fewer requests in the window, the share of errors and the response times are not judged: one error in three requests says little. |
+| `window` | duration (30s, 5m, 2h, 1d) |  | `5m` | The values cover the requests of this time. |
+
+### Monitor type `database`
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `engine` | `postgres` \| `mysql` \| `mariadb` \| `redis` | yes |  | Which database it is. pulse asks it with the engine's own client program (psql, mysql or mariadb, redis-cli), which must be on this server. |
+| `database` | string |  |  | The database to use. For redis its number. Empty: postgres on PostgreSQL, none on the others. |
+| `host` | string |  | `127.0.0.1` | Its address, a name or an IP. Empty: this server (127.0.0.1). |
+| `key` | string |  |  | redis only: a list or stream, such as a queue; its length is read as value. |
+| `password` | secret `${NAME}` |  |  | Its password, as a reference to secrets.env such as ${SHOP_DB_PASSWORD}. |
+| `port` | integer |  |  | Empty: the engine's usual port (5432, 3306 or 6379). |
+| `query` | string |  |  | One statement that starts with SELECT or WITH and gives one number, read as value. Not for redis. |
+| `user` | string |  |  | A login that can only read. Needed for all but redis. |
+
 ## Monitor fields with their own section
 
 ### heal
@@ -284,3 +307,35 @@ One step: restart services, restart containers, or run a program.
 | `run` | list of string |  |  | A program and its arguments. Never run through a shell; it runs as the pulse service account. |
 
 Each step has exactly one of `restart_service`, `restart_container` or `run`. `ssl`, `file` and `heartbeat` monitors cannot have `heal`. See [self-healing.md](self-healing.md).
+
+### logFormat
+
+How to read an access log, version 1 of the log rules. kind says what a line looks like; then each value is found by its place or its name.
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `kind` | `fields` \| `json` \| `w3c` | yes |  | fields: values between spaces or another mark, as nginx and Apache write them. json: one JSON object a line. w3c: the form IIS writes. |
+| `v` | `1` | yes |  | The version of the log rules. |
+| `base` | `start` \| `bracket` |  | `start` | fields: where counting starts: at the start of the line, or at the first value in [brackets] when what comes before it varies. |
+| `columns` | list of string |  |  | w3c: the names of the columns in order. A #Fields line in the log replaces them. |
+| `method` | [logField](#logfield) |  |  | The method, when it is on its own. |
+| `path` | [logField](#logfield) |  |  | The path, when it is on its own. |
+| `request` | [logField](#logfield) |  |  | The method and the path in one value, such as "GET /x HTTP/1.1". Or use method and path. |
+| `sep` | space \| tab \| `\|` \| `,` \| `;` |  | space | fields: what is between two values. With a space, "quoted" and [bracketed] values count as one. |
+| `status` | [logField](#logfield) |  |  | The result code, such as 200. Needed, but not for w3c. |
+| `time` | [logField](#logfield) |  |  | When the request was. Needed, but not for w3c. |
+| `took` | [logField](#logfield) |  |  | The response time. Without it typical_ms and slow_ms are not measured. |
+
+### logField
+
+Where one value is in a line: at for kind fields, key for kind json. prefix and split take it out of a bigger one.
+
+| Field | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `as` | `clf` \| `iso` \| `epoch` \| `epoch_ms` |  |  | How a time is written: clf (15/Dec/2026:10:24:00 +0530), iso (2026-12-15T10:24:00Z), epoch (seconds since 1970) or epoch_ms. Empty: clf for fields, iso for json. |
+| `at` | integer |  |  | Its place, counted from 0, or from the end when negative (-1 is the last). |
+| `key` | string |  |  | Its name in the JSON. |
+| `part` | integer |  | `0` | With split: which part, counted from 0, or from the end when negative. |
+| `prefix` | string |  |  | Text the value must start with, which is cut off, for example rt=. |
+| `split` | string |  |  | Cut the value at this text and use one part of it. |
+| `unit` | `s` \| `ms` \| `us` \| `ns` |  |  | What a response time is counted in. Empty: s. |

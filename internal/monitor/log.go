@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -108,7 +109,7 @@ func (c *logMonitor) Watch(ctx context.Context, changed func()) {
 	var err error
 	switch {
 	case c.source.File != "":
-		err = followFile(ctx, c.source.File, onLine)
+		err = followFile(ctx, c.source.File, opener(c.p), onLine)
 	case c.source.Journal != nil:
 		err = followJournal(ctx, *c.source.Journal, onLine, c.log)
 	case c.source.EventLog != "":
@@ -138,90 +139,191 @@ func truncate(s string, n int) string {
 
 // followFile reads lines appended after it starts, like tail -F: it notices
 // when the file is replaced or truncated, as log rotation does, and starts over.
-func followFile(ctx context.Context, path string, onLine func(string)) error {
-	var f *os.File
-	var pos int64
-	var info os.FileInfo
-	open := func(fromEnd bool) {
-		if f != nil {
-			f.Close()
-			f = nil
-		}
-		nf, err := os.Open(path)
-		if err != nil {
-			return
-		}
-		fi, err := nf.Stat()
-		if err != nil {
-			nf.Close()
-			return
-		}
-		f, info, pos = nf, fi, 0
-		if fromEnd {
-			pos = fi.Size()
+func followFile(ctx context.Context, path string, open openFunc, onLine func(string)) error {
+	t := &fileTail{path: path, opener: open}
+	defer t.close()
+	t.follow(ctx, onLine, nil)
+	return nil
+}
+
+// openFunc opens a log so that whoever writes it can still rename and remove it.
+type openFunc func(path string) (*os.File, error)
+
+func opener(p platform.Platform) openFunc {
+	if p == nil {
+		return os.Open
+	}
+	return p.OpenLog
+}
+
+// fileTail is a place in a growing file. It can be followed, left and followed again
+// without missing or repeating a line.
+type fileTail struct {
+	path   string
+	opener openFunc // os.Open when nil
+	began  bool
+	// late is set while the file exists but may not be read: once it may, only what is
+	// added from then on is new.
+	late  bool
+	f     *os.File
+	info  os.FileInfo // the file pos is a place in, also while it is closed
+	pos   int64
+	more  bool // the last look stopped before the end of the file
+	lines lineSplitter
+	buf   []byte
+}
+
+// follow reads until ctx ends. onState, when set, hears after each look whether the file
+// can be read (nil) or why not.
+func (t *fileTail) follow(ctx context.Context, onLine func(string), onState func(error)) {
+	report := func(err error) {
+		if onState != nil {
+			onState(err)
 		}
 	}
-	open(true)
-	defer func() {
-		if f != nil {
-			f.Close()
-		}
-	}()
-	var partial []byte
-	buf := make([]byte, 64<<10)
-	t := time.NewTicker(logPollEvery)
-	defer t.Stop()
+	if t.buf == nil {
+		t.buf = make([]byte, 64<<10)
+	}
+	if !t.began {
+		t.began = true
+		report(t.open(true))
+	}
+	tick := time.NewTicker(logPollEvery)
+	defer tick.Stop()
 	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-t.C:
-		}
-		fi, err := os.Stat(path)
-		switch {
-		case err != nil:
-			continue // gone for now, for example mid-rotation
-		case f == nil || !os.SameFile(fi, info):
-			open(false) // a new file: read it from the start
-			partial = partial[:0]
-		case fi.Size() < pos:
-			pos, partial = 0, partial[:0] // truncated in place
-		}
-		if f == nil {
-			continue
-		}
-		read := 0
-		for read < maxReadPerPoll {
-			n, err := f.ReadAt(buf, pos)
-			if n > 0 {
-				pos += int64(n)
-				read += n
-				partial = splitLines(append(partial, buf[:n]...), onLine)
-			}
-			if err != nil || n == 0 {
-				break
+		if !t.more || ctx.Err() != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
 			}
 		}
+		report(t.poll(onLine))
 	}
 }
 
-// splitLines calls onLine for each complete line and returns what is left.
-func splitLines(data []byte, onLine func(string)) []byte {
+func (t *fileTail) poll(onLine func(string)) error {
+	fi, err := os.Stat(t.path)
+	switch {
+	case err != nil: // gone for now, for example mid-rotation: the old file may still be written to
+		if t.f == nil {
+			t.late = t.late || !errors.Is(err, fs.ErrNotExist)
+			return err
+		}
+		rerr := t.read(onLine)
+		if !errors.Is(err, fs.ErrNotExist) || rerr != nil {
+			t.close() // on Windows a removed file blocks its name for as long as it is open
+		}
+		return err
+	case t.f != nil && !os.SameFile(fi, t.info):
+		if t.read(onLine); t.more { // first the last lines of the file that was moved away
+			return nil
+		}
+		if err := t.open(false); err != nil {
+			return err
+		}
+	case t.f == nil:
+		if err := t.open(t.late); err != nil {
+			return err
+		}
+	case fi.Size() < t.pos: // truncated in place
+		t.pos, t.lines = 0, lineSplitter{}
+	}
+	if err := t.read(onLine); err != nil {
+		t.close() // tried again from the same place
+		return err
+	}
+	return nil
+}
+
+func (t *fileTail) open(fromEnd bool) error {
+	t.close()
+	open := t.opener
+	if open == nil {
+		open = os.Open
+	}
+	if fi, err := os.Stat(t.path); err == nil && !fi.Mode().IsRegular() { // opening a pipe would wait for a writer
+		return fmt.Errorf("%s is not a file that can be followed", t.path)
+	}
+	f, err := open(t.path)
+	if err != nil {
+		t.late = !errors.Is(err, fs.ErrNotExist)
+		return err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	t.f, t.late = f, false
+	if t.info != nil && os.SameFile(fi, t.info) && fi.Size() >= t.pos {
+		return nil // followed before: go on where it was left
+	}
+	t.info, t.pos, t.lines = fi, 0, lineSplitter{}
+	if fromEnd {
+		t.pos = fi.Size()
+	}
+	return nil
+}
+
+// read gives the lines up to the end of the file, or as many as one look may take.
+func (t *fileTail) read(onLine func(string)) error {
+	t.more = false
+	for read := 0; read < maxReadPerPoll; {
+		n, err := t.f.ReadAt(t.buf, t.pos)
+		t.pos += int64(n)
+		read += n
+		t.lines.write(t.buf[:n], onLine)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if err != nil || n == 0 {
+			return nil
+		}
+	}
+	t.more = true
+	return nil
+}
+
+func (t *fileTail) close() {
+	if t.f != nil {
+		t.f.Close()
+		t.f = nil
+	}
+}
+
+// lineSplitter turns a stream of bytes into lines and keeps the unfinished one. A line
+// longer than maxLogLine is cut: its start is given, the rest of it is dropped.
+type lineSplitter struct {
+	part []byte
+	skip bool // inside a line that was already cut
+}
+
+func (s *lineSplitter) write(data []byte, onLine func(string)) {
 	for {
 		i := bytes.IndexByte(data, '\n')
-		if i < 0 {
-			if len(data) > maxLogLine {
-				onLine(string(data[:maxLogLine]))
-				return data[:0]
+		line := data
+		if i >= 0 {
+			line = data[:i]
+		}
+		switch {
+		case s.skip:
+		case i >= 0 && len(s.part) == 0 && len(line) <= maxLogLine:
+			onLine(strings.TrimRight(string(line), "\r"))
+		default:
+			s.part = append(s.part, line[:min(len(line), maxLogLine+1-len(s.part))]...)
+			if len(s.part) > maxLogLine {
+				onLine(string(s.part[:maxLogLine]))
+				s.part, s.skip = s.part[:0], true
+			} else if i >= 0 {
+				onLine(strings.TrimRight(string(s.part), "\r"))
+				s.part = s.part[:0]
 			}
-			return data
 		}
-		line := data[:i]
-		if len(line) > maxLogLine {
-			line = line[:maxLogLine]
+		if i < 0 {
+			return
 		}
-		onLine(strings.TrimRight(string(line), "\r"))
-		data = data[i+1:]
+		s.skip, data = false, data[i+1:]
 	}
 }
 

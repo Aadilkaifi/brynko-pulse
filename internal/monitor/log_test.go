@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/Aadilkaifi/brynko-pulse/internal/config"
+	"github.com/Aadilkaifi/brynko-pulse/internal/platform"
 )
 
 func waitUntil(t *testing.T, cond func() bool) {
@@ -86,14 +87,91 @@ func TestLogWindow(t *testing.T) {
 
 func TestSplitLines(t *testing.T) {
 	var got []string
-	rest := splitLines([]byte("a\r\nb\nparti"), func(s string) { got = append(got, s) })
-	if strings.Join(got, "|") != "a|b" || string(rest) != "parti" {
-		t.Fatalf("got %v rest %q", got, rest)
+	onLine := func(s string) { got = append(got, s) }
+	var s lineSplitter
+	s.write([]byte("a\r\nb\nparti"), onLine)
+	s.write([]byte("al\n\n"), onLine)
+	if strings.Join(got, "|") != "a|b|partial|" {
+		t.Fatalf("got %q", got)
+	}
+	// A huge line, in pieces: its start once, the rest dropped, the next line whole.
+	got = nil
+	for range 3 {
+		s.write([]byte(strings.Repeat("x", maxLogLine/2+5)), onLine)
+	}
+	if len(got) != 1 || len(got[0]) != maxLogLine || len(s.part) != 0 {
+		t.Fatal("an endless line must be cut, not kept in memory")
+	}
+	s.write([]byte("end of it\nnext\n"), onLine)
+	if len(got) != 2 || got[1] != "next" {
+		t.Fatalf("after a cut line: %d lines, last %q", len(got), got[len(got)-1])
 	}
 	got = nil
-	splitLines([]byte(strings.Repeat("x", maxLogLine+5)), func(s string) { got = append(got, s) })
-	if len(got) != 1 || len(got[0]) != maxLogLine {
-		t.Fatal("an endless line must be cut, not kept in memory")
+	s.write([]byte(strings.Repeat("y", maxLogLine+5)+"\nafter\n"), onLine)
+	if len(got) != 2 || len(got[0]) != maxLogLine || got[1] != "after" {
+		t.Fatalf("a huge line with its end: %d lines", len(got))
+	}
+}
+
+// A log that may not be read at first and then may: only what is added from then on is new.
+func TestFileTailStartsAtTheEndOnceItMayRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	os.WriteFile(path, []byte("old\n"), 0o640)
+	tail := &fileTail{path: path, began: true, late: true}
+	defer tail.close()
+	tail.buf = make([]byte, 1<<10)
+	var got []string
+	if err := tail.poll(func(s string) { got = append(got, s) }); err != nil || len(got) != 0 {
+		t.Fatalf("%v, lines %q", err, got)
+	}
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString("new\n")
+	f.Close()
+	if err := tail.poll(func(s string) { got = append(got, s) }); err != nil || strings.Join(got, "|") != "new" {
+		t.Fatalf("%v, lines %q", err, got)
+	}
+}
+
+// Truncation in place, and the lines written to a moved file just before the new one appears.
+func TestFileTailTruncationAndLastLinesBeforeRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	os.WriteFile(path, []byte("before\n"), 0o640)
+	tail := &fileTail{path: path, buf: make([]byte, 1<<10)}
+	defer tail.close()
+	if err := tail.open(true); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	poll := func() error { return tail.poll(func(s string) { got = append(got, s) }) }
+	add := func(p, text string) {
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o640)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.WriteString(text)
+		f.Close()
+	}
+	add(path, "half a li")
+	_ = poll()
+	os.Truncate(path, 0)
+	add(path, "a\n")
+	if err := poll(); err != nil || strings.Join(got, "|") != "a" {
+		t.Fatalf("after truncation: %v %q", err, got)
+	}
+	if runtime.GOOS == "windows" {
+		return // where an open file cannot be moved away
+	}
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	add(path+".1", "b\n")
+	if err := poll(); !errors.Is(err, os.ErrNotExist) || len(got) != 2 {
+		t.Fatalf("while the file is away: %v %q", err, got)
+	}
+	add(path+".1", "c\n")
+	add(path, "d\n")
+	if err := poll(); err != nil || strings.Join(got, "|") != "a|b|c|d" {
+		t.Fatalf("after rotation: %v %q", err, got)
 	}
 }
 
@@ -154,5 +232,37 @@ func TestDockerEventsKickByName(t *testing.T) {
 	waitUntil(t, func() bool { return web.Load() == 1 })
 	if other.Load() != 0 {
 		t.Fatal("only the named container is checked")
+	}
+}
+
+// What writes the log must be able to rotate it while it is followed (Windows keeps open files from that).
+func TestAFollowedLogCanBeRenamedAndRemoved(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	os.WriteFile(path, []byte("one\n"), 0o640)
+	tail := &fileTail{path: path, opener: opener(platform.Current()), buf: make([]byte, 1<<10)}
+	defer tail.close()
+	if err := tail.open(false); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	tail.poll(func(s string) { got = append(got, s) })
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	os.WriteFile(path, []byte("two\n"), 0o640)
+	if err := os.Remove(path + ".1"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if err := tail.poll(func(s string) { got = append(got, s) }); err != nil || strings.Join(got, "|") != "one|two" {
+		t.Fatalf("%v, lines %q", err, got)
+	}
+}
+
+func TestAFolderIsNotALog(t *testing.T) {
+	tail := &fileTail{path: t.TempDir(), buf: make([]byte, 1<<10)}
+	defer tail.close()
+	if err := tail.poll(func(string) {}); err == nil || !strings.Contains(err.Error(), "not a file") {
+		t.Fatalf("%v", err)
 	}
 }

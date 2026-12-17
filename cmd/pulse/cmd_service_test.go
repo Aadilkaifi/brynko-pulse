@@ -42,7 +42,8 @@ func (f *fakeService) Install(_ context.Context, o host.InstallOptions) (host.In
 	f.installed = &o
 	res := host.InstallResult{Service: host.ServiceName, Steps: []string{"did it"}, Next: []string{"pulse status"}}
 	if f.rights {
-		res.Rights = &host.Rights{Docker: o.Docker.Grant(true, true, false), Journal: o.Journal.Grant(true, true, false)}
+		res.Rights = &host.Rights{Docker: o.Docker.Grant(true, true, false), Journal: o.Journal.Grant(true, true, false),
+			Logs: o.Logs == host.AccessAllow}
 	}
 	return res, f.err
 }
@@ -166,9 +167,43 @@ func TestInstallKeepsTheRightsChosenBefore(t *testing.T) {
 	}
 }
 
+// Reading web logs is given only when asked for, and an account put in the group by hand stays
+// in it: without a choice of ours there is nothing to take away.
+func TestInstallLetsPulseReadWebLogsOnlyWhenAsked(t *testing.T) {
+	f := useFake(t, nil)
+	f.rights = true
+	cfg, data := filepath.Join(t.TempDir(), "cfg"), t.TempDir()
+	install := func(args ...string) host.Access {
+		t.Helper()
+		args = append([]string{"install", "--config", cfg, "--data", data, "--no-discover"}, args...)
+		if code, out, errOut := runCmd(args...); code != exitOK {
+			t.Fatalf("%v: exit %d: %s %s", args, code, out, errOut)
+		}
+		return f.installed.Logs
+	}
+	for i, step := range []struct {
+		args []string
+		want host.Access
+	}{
+		{nil, host.AccessKeep}, {nil, host.AccessKeep}, {[]string{"--logs"}, host.AccessAllow}, {nil, host.AccessAllow},
+		{[]string{"--no-logs"}, host.AccessDeny}, {nil, host.AccessKeep},
+	} {
+		if got := install(step.args...); got != step.want {
+			t.Errorf("install %d %v: %v, want %v", i, step.args, got, step.want)
+		}
+	}
+	// The record of version 0.3 has no word about logs.
+	if err := os.WriteFile(filepath.Join(cfg, rightsFile), []byte(`{"docker": true, "journal": false}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := install(); got != host.AccessKeep || f.installed.Docker != host.AccessAllow || f.installed.Journal != host.AccessDeny {
+		t.Errorf("after a 0.3 record: %+v", f.installed)
+	}
+}
+
 func TestInstallRefusesBothWaysAtOnce(t *testing.T) {
 	f := useFake(t, nil)
-	for _, pair := range [][]string{{"--docker", "--no-docker"}, {"--journal", "--no-journal"}} {
+	for _, pair := range [][]string{{"--docker", "--no-docker"}, {"--journal", "--no-journal"}, {"--logs", "--no-logs"}} {
 		args := append([]string{"install", "--config", filepath.Join(t.TempDir(), "cfg"), "--data", t.TempDir()}, pair...)
 		if code, _, _ := runCmd(args...); code != exitUsage {
 			t.Errorf("%v: exit %d, want usage", pair, code)

@@ -5,9 +5,11 @@ package config
 
 import (
 	"encoding/json"
-	"github.com/Aadilkaifi/brynko-pulse/internal/duration"
 	"sort"
 	"time"
+
+	"github.com/Aadilkaifi/brynko-pulse/internal/duration"
+	"github.com/Aadilkaifi/brynko-pulse/internal/traffic"
 )
 
 // Config is the validated, merged configuration.
@@ -239,6 +241,15 @@ type Monitor struct {
 	Parse           string          `json:"parse,omitempty"`
 	ExpectEvery     Duration        `json:"expect_every,omitempty"`
 	Grace           Duration        `json:"grace,omitempty"`
+	Format          *traffic.Format `json:"format,omitempty"`
+	Ignore          []string        `json:"ignore,omitempty"`
+	MinRequests     int             `json:"min_requests,omitempty"`
+	Engine          string          `json:"engine,omitempty"`
+	User            string          `json:"user,omitempty"`
+	Password        string          `json:"password,omitempty"` // ${NAME} reference
+	Database        string          `json:"database,omitempty"`
+	Query           string          `json:"query,omitempty"`
+	Key             string          `json:"key,omitempty"`
 
 	// Heal is what pulse does by itself when the monitor fails. Nil: nothing.
 	Heal *Heal `json:"heal,omitempty"`
@@ -325,11 +336,12 @@ func (m Monitor) HealServices() []string {
 	return out
 }
 
-// LogSource names where a log monitor reads from.
+// LogSource names where a log or traffic monitor reads from.
 type LogSource struct {
-	File     string  `json:"file,omitempty"`
-	Journal  *string `json:"journal"`
-	EventLog string  `json:"eventlog"`
+	File      string  `json:"file,omitempty"`
+	Journal   *string `json:"journal"`
+	EventLog  string  `json:"eventlog"`
+	Container string  `json:"container,omitempty"` // traffic only
 }
 
 // IsEnabled reports whether the monitor should run.

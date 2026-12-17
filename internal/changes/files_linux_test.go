@@ -73,7 +73,7 @@ func TestAFileThatBecomesUnreadableIsKept(t *testing.T) {
 	closed(t, etc)
 	r.ScanFiles(t0.Add(time.Minute))
 	_ = os.Chmod(etc, 0o755)
-	_ = os.WriteFile(f, []byte("b\n"), 0o644)
+	rewrite(t, f, "b\n")
 	r.ScanFiles(t0.Add(2 * time.Minute))
 	got := all(t, dir)
 	if len(got) != 1 || got[0].What != f+" changed" {

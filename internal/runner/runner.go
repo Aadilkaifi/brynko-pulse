@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +35,7 @@ import (
 	"github.com/Aadilkaifi/brynko-pulse/internal/monitor"
 	"github.com/Aadilkaifi/brynko-pulse/internal/notify"
 	"github.com/Aadilkaifi/brynko-pulse/internal/platform"
+	"github.com/Aadilkaifi/brynko-pulse/internal/platform/host"
 	"github.com/Aadilkaifi/brynko-pulse/internal/rule"
 	"github.com/Aadilkaifi/brynko-pulse/internal/silence"
 	"github.com/Aadilkaifi/brynko-pulse/internal/store"
@@ -125,7 +128,13 @@ func Run(ctx context.Context, o Options) error {
 		o.Log.Warn("trends are not recorded", "error", err.Error())
 		close(trendsDone)
 	} else {
-		go func() { defer close(trendsDone); rec.Run(saveCtx) }()
+		r.history = trends.NewHistory(filepath.Join(o.DataDir, trendsDir), o.Log)
+		containers := monitor.NewContainerStats(o.Log)
+		go func() {
+			defer close(trendsDone)
+			defer r.history.Close()
+			rec.Run(saveCtx, func(ctx context.Context, at time.Time) { r.history.Minute(at, containers.Read(ctx)) })
+		}()
 	}
 	changesDone := make(chan struct{})
 	if rec, err := changes.NewRecorder(filepath.Join(o.DataDir, changesDir), r.changeOptions()); err != nil {
@@ -181,9 +190,15 @@ type runner struct {
 	heldMu   sync.Mutex
 	held     map[string]bool // monitors with alerts held back by a silence
 
+	history *trends.History // what monitors and containers read over time; nil when it cannot be kept
+
 	heals *heal.Tracker // self-healing: what it has done, across reloads
 
 	savedChannels map[string]store.ChannelStatus // delivery health from before the last stop; used once
+
+	accessMu sync.Mutex
+	access   *host.Rights
+	accessAt time.Time
 
 	watchMu  sync.Mutex
 	watchdog *store.WatchdogStatus // nil while the watchdog is off
@@ -204,7 +219,12 @@ type generation struct {
 	plans  map[string]heal.Plan // monitors with a heal rule
 	fixer  heal.Fixer
 	nudges map[string]func() // checks a monitor now, such as after an approval
+
+	checkers map[string]monitor.Checker
 }
+
+// adopter is a checker that can go on from what the one it replaces has gathered.
+type adopter interface{ Adopt(prev monitor.Checker) }
 
 func (r *runner) start(parent context.Context, cfg *config.Config) *generation {
 	ctx, cancel := context.WithCancel(parent)
@@ -214,14 +234,15 @@ func (r *runner) start(parent context.Context, cfg *config.Config) *generation {
 	}
 	g := &generation{cfg: cfg, cancel: cancel, status: map[string]store.MonitorStatus{},
 		disp: notify.New(cfg, client, r.o.Log), plans: map[string]heal.Plan{}, nudges: map[string]func(){},
-		fixer: heal.Fixer{Platform: r.o.Platform, OutputLimit: cfg.Limits.CommandOutputBytes}}
+		checkers: map[string]monitor.Checker{}, fixer: heal.Fixer{Platform: r.o.Platform, OutputLimit: cfg.Limits.CommandOutputBytes}}
 	r.heals.SetLimit(cfg.Limits.MaxHealsPerHour)
 	windows, err := maintenance.Compile(cfg.Maintenance)
 	if err != nil { // validation catches this first; never let it stop monitoring
 		r.o.Log.Error("maintenance windows ignored", "error", err.Error())
 	}
 	g.windows = windows
-	if prev := r.current.Load(); prev != nil {
+	prev := r.current.Load()
+	if prev != nil {
 		g.disp.KeepStatus(prev.disp)
 	} else if r.savedChannels != nil {
 		g.disp.Restore(r.savedChannels)
@@ -232,7 +253,10 @@ func (r *runner) start(parent context.Context, cfg *config.Config) *generation {
 
 	deps := monitor.Deps{Platform: r.o.Platform, DataDir: r.o.DataDir,
 		OutputLimit: cfg.Limits.CommandOutputBytes, Started: r.started, Log: r.o.Log,
-		Docker: monitor.NewDockerEvents(ctx, r.o.Log)}
+		Docker: monitor.NewDockerEvents(ctx, r.o.Log), Secrets: cfg.Secrets}
+	if r.history != nil {
+		deps.Traffic = r.history
+	}
 	if needsServiceEvents(cfg) {
 		if w, err := r.o.Platform.NewServiceWatcher(ctx, r.o.Log); err != nil {
 			r.o.Log.Info("service changes are checked at each interval only", "reason", err.Error())
@@ -241,6 +265,7 @@ func (r *runner) start(parent context.Context, cfg *config.Config) *generation {
 		}
 	}
 	ids := map[string]bool{}
+	var loops []func()
 	for _, raw := range cfg.Monitors {
 		m := raw.Effective(cfg.Defaults)
 		ids[m.ID] = true
@@ -262,14 +287,24 @@ func (r *runner) start(parent context.Context, cfg *config.Config) *generation {
 			continue
 		}
 		g.status[m.ID] = ms
+		g.checkers[m.ID] = chk
+		if a, ok := chk.(adopter); ok && prev != nil && prev.checkers[m.ID] != nil {
+			a.Adopt(prev.checkers[m.ID])
+		}
 		if p, ok := heal.PlanFor(m); ok {
 			g.plans[m.ID] = p
 		}
 		g.running++
+		loops = append(loops, func() { r.loop(ctx, g, m, chk, alertC, clearC) })
+	}
+	if r.history != nil {
+		r.history.Keep(slices.Collect(maps.Keys(g.checkers)), slices.Collect(maps.Keys(ids)))
+	}
+	for _, loop := range loops {
 		g.wg.Add(1)
 		go func() {
 			defer g.wg.Done()
-			r.loop(ctx, g, m, chk, alertC, clearC)
+			loop()
 		}()
 	}
 	r.eng.Retain(ids)
@@ -418,22 +453,16 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	values, err := chk.Check(cctx)
 	cancel()
-	if errors.Is(err, monitor.ErrNotReady) || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return
 	}
-
-	var obs engine.Observation
-	if err != nil {
-		obs.Bad, obs.Detail = true, "check failed: "+err.Error()
-	} else if bad, eerr := alertC.Eval(values); eerr != nil {
-		obs.Bad, obs.Detail = true, eerr.Error()
-	} else {
-		obs.Bad, obs.Detail = bad, monitor.Describe(m.Type, *alertC, values)
-		if clearC != nil {
-			ok, cerr := clearC.Eval(values)
-			obs.Clear = cerr == nil && ok
-		}
+	if errors.Is(err, monitor.ErrNotReady) {
+		r.record(m.ID)
+		return
 	}
+	verdict := monitor.Judge(m.Type, chk, *alertC, clearC, values, err)
+	r.record(m.ID, monitor.Readings(m.ID, m.Type, *alertC, verdict, values)...)
+	obs := engine.Observation{Bad: verdict.Bad, Clear: verdict.Clear, Detail: verdict.Detail}
 
 	now := time.Now()
 	changes, window := g.cfg.Defaults.FlapLimits()
@@ -455,7 +484,7 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	}
 	var hs heal.Step
 	if p, ok := g.plans[m.ID]; ok {
-		hs = r.healStep(ctx, g, m, p, now, ev, nudge)
+		hs = r.healStep(ctx, g, m, p, now, ev, verdict.Blind, nudge)
 		ev = hs.Send
 	} else if held := r.heals.Take(m.ID); held != nil && ev == nil {
 		ev = held // its heal rule was removed while its alert was held back
@@ -487,6 +516,12 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	}
 	if err := r.st.Append(rec); err != nil {
 		r.o.Log.Error("cannot write alert history", "error", err.Error())
+	}
+}
+
+func (r *runner) record(id string, readings ...trends.Reading) {
+	if r.history != nil {
+		r.history.Record(id, readings...)
 	}
 }
 
@@ -536,10 +571,12 @@ func historyDetail(a alert.Alert) string {
 // when it says so. No fix inside a maintenance window or while the monitor flaps; a
 // silence does not stop a fix, it only holds back the alerts.
 func (r *runner) healStep(ctx context.Context, g *generation, m config.Monitor, p heal.Plan, now time.Time,
-	ev *engine.Event, nudge func()) heal.Step {
+	ev *engine.Event, blind bool, nudge func()) heal.Step {
 	st := r.eng.Get(m.ID)
 	blocked := ""
-	if w, _, open := maintenance.Covering(g.windows, m.ID, now); open {
+	if blind {
+		blocked = "the check itself could not run, so it is not known whether anything is wrong"
+	} else if w, _, open := maintenance.Covering(g.windows, m.ID, now); open {
 		blocked = "the maintenance window " + w.Name + " is open"
 	} else if st.Flapping {
 		blocked = "it keeps switching between failing and working"
@@ -771,7 +808,7 @@ func (r *runner) save() {
 	}
 	snap := store.Snapshot{Server: g.cfg.ServerName, PID: os.Getpid(), Version: r.o.Version,
 		Started: r.started, Updated: time.Now(), Monitors: map[string]store.MonitorStatus{},
-		Channels: g.disp.Status(), Watchdog: r.watchdogStatus()}
+		Channels: g.disp.Status(), Watchdog: r.watchdogStatus(), Access: r.rights()}
 	states := r.eng.Snapshot()
 	now := time.Now()
 	silences, _ := r.silences.Current(now)
@@ -794,6 +831,16 @@ func (r *runner) save() {
 	if err := r.st.Save(snap); err != nil {
 		r.o.Log.Error("cannot save state", "error", err.Error())
 	}
+}
+
+// rights looks now and then at what pulse may read, which an administrator can change.
+func (r *runner) rights() *host.Rights {
+	r.accessMu.Lock()
+	defer r.accessMu.Unlock()
+	if r.accessAt.IsZero() || time.Since(r.accessAt) > time.Minute {
+		r.access, r.accessAt = r.o.Platform.Rights(), time.Now()
+	}
+	return r.access
 }
 
 func rounded(v rule.Values) map[string]any {

@@ -16,6 +16,7 @@ running. Monitors turned off with `enabled: false` are listed last as `INACTIVE`
 ```sh
 pulse trends                # the last 24 hours: CPU, memory, swap, load, and each disk
 pulse trends --since 7d     # a week, from 15-minute averages
+pulse trends --monitors all --containers   # and what monitors and containers read in that time
 ```
 
 While it runs, pulse records CPU, memory, swap, load (Linux) and disk use once a minute. It keeps
@@ -27,6 +28,32 @@ highest, and how much each disk grew.
 When a disk has grown steadily for at least a day, `trends` says when it will be full at that rate,
 if that is within 90 days, for example: `/data fills up in about 5 days (around 2 Dec)`. Growth that
 is too uneven to project is not guessed at, and a trend starts again after space is freed.
+
+**Monitors.** Once a minute pulse also records whether each monitor was well, and its main value where
+it has one:
+
+| Monitor | What is kept |
+|---|---|
+| `http` | `response_ms`, the response time |
+| `ssl` | `days_left` |
+| `log` | `matches` |
+| `file` | `size_bytes` when its condition compares the size, else `age` |
+| `command` | `value`, with `parse: number` |
+| `database` | `value` when it has a query or a key, `replica_delay_s` when its condition is about replication, else `connections`; the others are kept beside it |
+| `traffic` | requests, results by hundreds and response times, added up |
+| the others | only whether it was well |
+
+A monitor is well while its condition is not met. A check that cannot run counts against websites,
+ports, services, containers, processes and databases; for the other types there is no reading then.
+While pulse is stopped there are no readings at all: the time is missing, and never counts as a
+problem. `--monitors all` shows every monitor, `--monitors shop,db` only these, and
+`--monitors db:connections` the other values of a database monitor. Readings of a monitor you removed
+can still be asked for by its id.
+
+**Containers.** On Linux, where pulse may use Docker, the CPU (as a share of the whole machine) and the
+memory of each running container (at most 60) are recorded every minute, and how often it restarted.
+
+All of this is kept on the same levels, a few MB on most servers.
 
 ## Changes
 
@@ -103,6 +130,19 @@ Every command that prints data accepts `--json`. The output is a contract that t
   an average has `samples` above 1 and `cpu_max` / `mem_max`; a value the system does not give, such as
   `load1` on Windows, is absent) and `forecasts` (`disk`, `full_at`, `days_left`, `growth_per_day` and
   `free` in bytes, `confidence` from 0 to 1, `based_on_days`), soonest first.
+- `trends --json --monitors` adds `series`, one for each monitor: `id`, `type`, `kind`, `value` and `unit` (the
+  main value, when it has one) and `points`. For kind `value`, `v` is the average over the point's time and
+  `max` the highest; a point without a value has only `up`. For kind `traffic`, a point has `n` requests,
+  `s2` to `s5` by result (under 300, 300s, 400s, 500 and up), `timed` (those with a response time) and `b`
+  (how many fell in each response time bucket, by its number from 0: up to 5, 10, 20, 30, 50, 75, 100,
+  150, 200, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10000, 15000, 30000 and 60000 ms, and
+  slower). Add these up over points and servers; never average them. `up` is the share of readings that
+  were well, from 0 to 1. A time without readings has no point.
+- `trends --json --containers` (every container, or only those in `--containers=api,db`) adds `containers`, each with `name` and `points`: `cpu` and `cpu_max` (percent of the
+  whole machine), `mem_bytes`, `mem_pct` (of its limit) and `restarts`. With `--monitors` or `--containers` the
+  answer is written on one line.
+- `status --json` has `access` on Linux: whether the service can use `docker`, read the `journal` and read the web
+  server `logs` right now.
 - `changes --json` has `since`, `changes` (newest first) and `problems`. Each change has `at`, `kind` (`sudo`,
   `login`, `package`, `service`, `reboot`, `container` or `file`), `what` (one line), `source` (`journal`,
   `apt`, `eventlog`, `docker`, `file` or `boot`), and `who` and `detail` when known. `problems` maps
@@ -140,6 +180,8 @@ sudo usermod -aG brynko-pulse backupuser
 | A channel shows `last delivery failed` | `sudo pulse test channel <name>` prints the provider's error |
 | `cannot reach Docker` | pulse was installed with `--no-docker`; run `sudo pulse install --docker` |
 | A log monitor never matches | Check the service user can read the file; `sudo pulse install` warns about unreadable files |
+| A traffic monitor says the log may not be read | Run `sudo pulse install --logs` |
+| A database monitor says a program is missing | Install the engine's client program on this server; the message names the package |
 | `the service did not stay running` | `journalctl -u brynko-pulse -n 50` shows why |
 | `pulse is not allowed to restart this service` | Run `sudo pulse install` (Windows: `pulse install` as Administrator); it grants the right for the services in `restart_service` heal steps |
 | `pulse did not answer` from `pulse fix` | The service is not running, or is older than the command: check `pulse status`, and upgrade pulse |

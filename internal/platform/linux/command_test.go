@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +37,21 @@ func TestPrepareCommandLeavesOrdinaryUsersAlone(t *testing.T) {
 	cmd := exec.Command("true")
 	if err := (Platform{}).PrepareCommand(cmd); err != nil || cmd.SysProcAttr != nil || cmd.Env != nil {
 		t.Fatalf("an ordinary user's command must not change: %v", err)
+	}
+}
+
+// As root a program gets the account's rights, a clean environment and a folder the account may enter.
+func TestPrepareCommandAsRoot(t *testing.T) {
+	if _, err := accountCredential(serviceUser); os.Geteuid() != 0 || err != nil {
+		t.Skip("needs root and the service account")
+	}
+	t.Chdir("/root")
+	cmd := exec.Command("sh", "-c", "pwd; id -u")
+	if err := (Platform{}).PrepareCommand(cmd); err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.Output()
+	if err != nil || !strings.HasPrefix(string(out), "/\n") || strings.HasSuffix(string(out), "\n0\n") {
+		t.Fatalf("%q %v", out, err)
 	}
 }

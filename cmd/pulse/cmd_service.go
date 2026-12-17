@@ -45,17 +45,20 @@ func cmdInstall(args []string, stdout, stderr io.Writer) int {
 	noDocker := fs.Bool("no-docker", false, "do not let the service use Docker; container monitors will not work. Kept by later installs and upgrades (Linux)")
 	journal := fs.Bool("journal", false, "let the service read the system journal again after --no-journal (Linux)")
 	noJournal := fs.Bool("no-journal", false, "do not let the service read the system journal; the change timeline will miss sudo commands and sign-ins. Kept by later installs and upgrades (Linux)")
+	logs := fs.Bool("logs", false, "let the service read the web server logs, for traffic monitors. Off unless asked for; kept by later installs and upgrades (Linux)")
+	noLogs := fs.Bool("no-logs", false, "take that access away again (Linux)")
 	noDiscover := fs.Bool("no-discover", false, "on a first install, do not add monitors for what discover finds")
 	asJSON := fs.Bool("json", false, "print JSON")
 	if fs.Parse(reorderFlags(args)) != nil {
 		return exitUsage
 	}
-	if fs.NArg() != 0 || *docker && *noDocker || *journal && *noJournal {
+	if fs.NArg() != 0 || *docker && *noDocker || *journal && *noJournal || *logs && *noLogs {
 		fs.Usage()
 		return exitUsage
 	}
 
-	access := serviceAccess{Docker: accessFlag(*docker, *noDocker), Journal: accessFlag(*journal, *noJournal)}
+	access := serviceAccess{Docker: accessFlag(*docker, *noDocker), Journal: accessFlag(*journal, *noJournal),
+		Logs: accessFlag(*logs, *noLogs)}
 	res, initRes, added, err := install(p, *cfgDir, *dataDir, access, !*noDiscover)
 	if *asJSON {
 		return finishJSON(stdout, stderr, struct {
@@ -92,6 +95,7 @@ func cmdInstall(args []string, stdout, stderr io.Writer) int {
 type serviceAccess struct {
 	Docker  host.Access // the Docker engine, for container monitors and the change timeline
 	Journal host.Access // the whole system journal, for the change timeline and journal log monitors
+	Logs    host.Access // the web server logs, for traffic monitors
 }
 
 // rightsFile, in the configuration directory, records the rights the last install left the service
@@ -126,7 +130,10 @@ func (a serviceAccess) withRecorded(cfgDir string) serviceAccess {
 		}
 		return accessFlag(had, !had)
 	}
-	return serviceAccess{Docker: pick(a.Docker, r.Docker), Journal: pick(a.Journal, r.Journal)}
+	if a.Logs == host.AccessKeep && r.Logs { // never asked for: leave the account as it is
+		a.Logs = host.AccessAllow
+	}
+	return serviceAccess{Docker: pick(a.Docker, r.Docker), Journal: pick(a.Journal, r.Journal), Logs: a.Logs}
 }
 
 func recordRights(cfgDir string, r host.Rights) error {
@@ -170,15 +177,15 @@ func install(p platform.Platform, cfgDir, dataDir string, access serviceAccess, 
 		return host.InstallResult{}, initRes, added, err
 	}
 	access = access.withRecorded(cfgDir)
-	opts := host.InstallOptions{ConfigDir: cfgDir, DataDir: dataDir, Docker: access.Docker, Journal: access.Journal}
+	opts := host.InstallOptions{ConfigDir: cfgDir, DataDir: dataDir, Docker: access.Docker, Journal: access.Journal, Logs: access.Logs}
 	for _, m := range cfg.Monitors {
 		switch {
 		case !m.IsEnabled():
-		case m.Type == "container":
+		case m.Type == "container", m.Type == "traffic" && m.Source != nil && m.Source.Container != "":
 			opts.ContainerMonitors++
 		case m.Type == "log" && m.Source != nil && m.Source.Journal != nil:
 			opts.JournalMonitors++
-		case m.Type == "log" && m.Source != nil && m.Source.File != "":
+		case (m.Type == "log" || m.Type == "traffic") && m.Source != nil && m.Source.File != "":
 			opts.LogFiles = append(opts.LogFiles, m.Source.File)
 		}
 	}

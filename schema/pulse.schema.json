@@ -310,6 +310,41 @@
       },
       "additionalProperties": false
     },
+    "logFormat": {
+      "description": "How to read an access log, version 1 of the log rules. kind says what a line looks like; then each value is found by its place or its name.",
+      "type": "object",
+      "properties": {
+        "v": { "const": 1, "description": "The version of the log rules." },
+        "kind": { "enum": ["fields", "json", "w3c"], "description": "fields: values between spaces or another mark, as nginx and Apache write them. json: one JSON object a line. w3c: the form IIS writes." },
+        "sep": { "enum": [" ", "\t", "|", ",", ";"], "default": " ", "description": "fields: what is between two values. With a space, \"quoted\" and [bracketed] values count as one." },
+        "base": { "enum": ["start", "bracket"], "default": "start", "description": "fields: where counting starts: at the start of the line, or at the first value in [brackets] when what comes before it varies." },
+        "columns": { "type": "array", "maxItems": 60, "items": { "type": "string" }, "description": "w3c: the names of the columns in order. A #Fields line in the log replaces them." },
+        "time": { "$ref": "#/$defs/logField", "description": "When the request was. Needed, but not for w3c." },
+        "request": { "$ref": "#/$defs/logField", "description": "The method and the path in one value, such as \"GET /x HTTP/1.1\". Or use method and path." },
+        "method": { "$ref": "#/$defs/logField", "description": "The method, when it is on its own." },
+        "path": { "$ref": "#/$defs/logField", "description": "The path, when it is on its own." },
+        "status": { "$ref": "#/$defs/logField", "description": "The result code, such as 200. Needed, but not for w3c." },
+        "took": { "$ref": "#/$defs/logField", "description": "The response time. Without it typical_ms and slow_ms are not measured." }
+      },
+      "required": ["v", "kind"],
+      "additionalProperties": false
+    },
+
+    "logField": {
+      "description": "Where one value is in a line: at for kind fields, key for kind json. prefix and split take it out of a bigger one.",
+      "type": "object",
+      "properties": {
+        "at": { "type": "integer", "minimum": -200, "maximum": 200, "description": "Its place, counted from 0, or from the end when negative (-1 is the last)." },
+        "key": { "type": "string", "minLength": 1, "maxLength": 100, "pattern": "^[^\"\\\\]+$", "description": "Its name in the JSON." },
+        "as": { "enum": ["clf", "iso", "epoch", "epoch_ms"], "description": "How a time is written: clf (15/Dec/2026:10:24:00 +0530), iso (2026-12-15T10:24:00Z), epoch (seconds since 1970) or epoch_ms. Empty: clf for fields, iso for json." },
+        "unit": { "enum": ["s", "ms", "us", "ns"], "description": "What a response time is counted in. Empty: s." },
+        "prefix": { "type": "string", "maxLength": 100, "description": "Text the value must start with, which is cut off, for example rt=." },
+        "split": { "type": "string", "maxLength": 10, "description": "Cut the value at this text and use one part of it." },
+        "part": { "type": "integer", "minimum": -200, "maximum": 200, "default": 0, "description": "With split: which part, counted from 0, or from the end when negative." }
+      },
+      "additionalProperties": false
+    },
+
     "monitor": {
       "type": "object",
       "properties": {
@@ -317,7 +352,7 @@
         "type": {
           "description": "What to watch; each type adds its own fields below.",
           "enum": ["cpu", "memory", "load", "swap", "disk", "service", "container", "process",
-                   "port", "http", "ssl", "log", "file", "command", "heartbeat"]
+                   "port", "http", "ssl", "log", "file", "command", "heartbeat", "traffic", "database"]
         },
         "name": { "type": "string", "maxLength": 120, "description": "Shown in alerts and lists. Empty: the id." },
         "enabled": { "type": "boolean", "default": true, "description": "Off keeps the monitor in its file but stops checking it." },
@@ -458,6 +493,48 @@
               "grace": { "$ref": "#/$defs/duration", "default": "1m", "description": "Extra time allowed before it counts as late." }
             },
             "required": ["expect_every"]
+          }
+        },
+        {
+          "if": { "required": ["type"], "properties": { "type": { "const": "traffic" } } },
+          "then": {
+            "properties": {
+              "source": {
+                "type": "object",
+                "description": "Exactly one of: file (the path of the web server's access log), container (a container that writes its requests to its own log).",
+                "properties": {
+                  "file": { "type": "string", "minLength": 1 },
+                  "container": { "type": "string", "minLength": 1 }
+                },
+                "minProperties": 1,
+                "maxProperties": 1,
+                "additionalProperties": false
+              },
+              "format": { "$ref": "#/$defs/logFormat", "description": "Where the time, the request, the result and the response time are in a line." },
+              "ignore": {
+                "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "description": "Paths that do not count, for example [\"/health\", \"/images/*\"]. A * is only used at the end, for everything that starts like this."
+              },
+              "window": { "$ref": "#/$defs/duration", "default": "5m", "description": "The values cover the requests of this time." },
+              "min_requests": { "type": "integer", "minimum": 1, "maximum": 1000000, "default": 20, "description": "With fewer requests in the window, the share of errors and the response times are not judged: one error in three requests says little." }
+            },
+            "required": ["source", "format"]
+          }
+        },
+        {
+          "if": { "required": ["type"], "properties": { "type": { "const": "database" } } },
+          "then": {
+            "properties": {
+              "engine": { "enum": ["postgres", "mysql", "mariadb", "redis"], "description": "Which database it is. pulse asks it with the engine's own client program (psql, mysql or mariadb, redis-cli), which must be on this server." },
+              "host": { "type": "string", "maxLength": 253, "pattern": "^[A-Za-z0-9:][A-Za-z0-9.:_-]*$", "default": "127.0.0.1", "description": "Its address, a name or an IP. Empty: this server (127.0.0.1)." },
+              "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Empty: the engine's usual port (5432, 3306 or 6379)." },
+              "user": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\r\\n]+$", "description": "A login that can only read. Needed for all but redis." },
+              "password": { "$ref": "#/$defs/envRef", "description": "Its password, as a reference to secrets.env such as ${SHOP_DB_PASSWORD}." },
+              "database": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[^\\r\\n]+$", "description": "The database to use. For redis its number. Empty: postgres on PostgreSQL, none on the others." },
+              "query": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "One statement that starts with SELECT or WITH and gives one number, read as value. Not for redis." },
+              "key": { "type": "string", "minLength": 1, "maxLength": 500, "description": "redis only: a list or stream, such as a queue; its length is read as value." }
+            },
+            "required": ["engine"]
           }
         }
       ],

@@ -79,6 +79,20 @@ func checkGenerated(t *testing.T, path string, want []byte) {
 	}
 }
 
+// Flags may follow the arguments, which needs to know which ones stand alone.
+func TestEveryFlagIsKnownToTakeAValueOrNot(t *testing.T) {
+	for _, c := range commands {
+		var out, errb bytes.Buffer
+		run([]string{c.name, "-h"}, &out, &errb)
+		_, flags, _ := strings.Cut(errb.String()+out.String(), "\nFlags:\n")
+		for _, line := range strings.Split(flags, "\n") {
+			if f := strings.Fields(line); strings.HasPrefix(line, "  -") && takesValue(f[0]) != (len(f) > 1) {
+				t.Errorf("pulse %s %s: takesValue says %v", c.name, f[0], takesValue(f[0]))
+			}
+		}
+	}
+}
+
 // The add help lists the monitor types by hand, so it must keep up with quickadd.
 func TestAddHelpListsEveryType(t *testing.T) {
 	for _, typ := range quickadd.Types {

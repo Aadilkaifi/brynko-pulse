@@ -8,6 +8,7 @@ package platform
 import (
 	"context"
 	"log/slog"
+	"os"
 	"os/exec"
 	"time"
 
@@ -38,6 +39,9 @@ type Platform interface {
 	FollowEventLog(ctx context.Context, channel string, onLine func(string)) error
 	// NewServiceWatcher reports service state changes as they happen, until ctx ends.
 	NewServiceWatcher(ctx context.Context, log *slog.Logger) (host.ServiceWatcher, error)
+	// OpenLog opens a log that a program is writing, without keeping it from renaming or
+	// removing the file, as log rotation does.
+	OpenLog(path string) (*os.File, error)
 	// ChangeSources are the system's own records of changes (who ran what as root, who signed in,
 	// packages, services), for the change timeline.
 	ChangeSources(log *slog.Logger) []host.ChangeSource
@@ -57,6 +61,9 @@ type Platform interface {
 	// PrepareCommand adjusts a command check before it starts, so it never runs
 	// with more rights than the service account has.
 	PrepareCommand(cmd *exec.Cmd) error
+	// ProgramDirs are the folders where programs that are not on the PATH usually are,
+	// such as the database clients. A pattern may hold * to take every matching folder.
+	ProgramDirs() []string
 
 	// Install sets pulse up as a background service that starts at boot.
 	// Running it again updates the binary and the service in place.
@@ -69,6 +76,9 @@ type Platform interface {
 	// RunAsService runs fn under the system service manager when that is how
 	// pulse was started, and reports whether it did.
 	RunAsService(fn host.ServiceFunc) (bool, error)
+	// Rights are what this process may read beyond its own files, nil where the system has no
+	// such choice.
+	Rights() *host.Rights
 	// StartCommand is how a person starts the installed service by hand, for messages.
 	StartCommand() string
 

@@ -23,6 +23,7 @@ import (
 	"github.com/Aadilkaifi/brynko-pulse/internal/platform"
 	"github.com/Aadilkaifi/brynko-pulse/internal/silence"
 	"github.com/Aadilkaifi/brynko-pulse/internal/store"
+	"github.com/Aadilkaifi/brynko-pulse/internal/trends"
 )
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -341,5 +342,71 @@ func TestWatchdogChecksInAndStatusShowsIt(t *testing.T) {
 	snap, _ := store.ReadState(dataDir)
 	if w := snap.Watchdog; w.LastError != "" || len(w.Email) != 2 {
 		t.Fatalf("watchdog status = %+v", w)
+	}
+}
+
+// What monitors read is recorded over time, also across a changed configuration, and a
+// traffic monitor goes on counting after it.
+func TestRunRecordsMonitorsOverTime(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) }))
+	defer site.Close()
+	cfgDir, dataDir := t.TempDir(), t.TempDir()
+	logFile := filepath.Join(t.TempDir(), "access.log")
+	writeFiles(t, filepath.Dir(logFile), map[string]string{"access.log": ""})
+	config := func(errors string) map[string]string {
+		return map[string]string{
+			"pulse.yaml": "version: 1\nserver_name: test-box\ndefaults:\n  interval: 1s\n",
+			"monitors/m.yaml": "monitors:\n  - id: site\n    type: http\n    url: " + site.URL + "\n" +
+				"  - id: shop\n    type: traffic\n    source: {file: '" + filepath.ToSlash(logFile) + "'}\n" +
+				"    format: {v: 1, kind: fields, time: {at: 3}, request: {at: 4}, status: {at: 5}}\n    alert_when: " + errors + "\n",
+		}
+	}
+	writeFiles(t, cfgDir, config("errors > 5"))
+	request := func() {
+		f, err := os.OpenFile(logFile, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		f.WriteString(`203.0.113.9 - - [` + time.Now().Format("02/Jan/2006:15:04:05 -0700") + `] "GET /?token=abc HTTP/1.1" 200 5` + "\n")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	reload := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{ConfigDir: cfgDir, DataDir: dataDir, Platform: platform.Current(), Reload: reload,
+			Log: slog.New(slog.NewTextHandler(io.Discard, nil)), SkipSecurityCheck: true, Version: "test"})
+	}()
+	time.Sleep(1500 * time.Millisecond) // the log is followed from its end
+	request()
+	time.Sleep(1500 * time.Millisecond)
+	writeFiles(t, cfgDir, config("errors > 9"))
+	reload <- struct{}{}
+	request()
+	time.Sleep(2500 * time.Millisecond)
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	past, err := trends.ReadPast(filepath.Join(dataDir, trendsDir), trends.Levels[0], time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := int64(0)
+	for _, p := range past.Series("shop").Points {
+		n += p.N
+	}
+	if n != 2 {
+		t.Errorf("%d requests recorded, want 2", n)
+	}
+	if s := past.Series("site"); len(s.Points) == 0 || s.Points[0].V == nil || *s.Points[0].Up != 1 {
+		t.Errorf("site: %+v", s)
+	}
+	files, _ := filepath.Glob(filepath.Join(dataDir, "*", "*"))
+	for _, f := range append(files, filepath.Join(dataDir, "state.json")) {
+		if b, _ := os.ReadFile(f); strings.Contains(string(b), "203.0.113") || strings.Contains(string(b), "token") {
+			t.Errorf("%s holds a visitor's address or a query", f)
+		}
 	}
 }

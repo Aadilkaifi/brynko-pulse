@@ -53,7 +53,7 @@ func init() {
 			usage: "add <type> [target] [flags] [-- program args...]", details: addDetails, run: cmdAdd},
 		{name: "config", section: "Set up", summary: "Show or change the configuration, one file at a time",
 			usage: "config show | get <file> | set <file> | delete <file> [flags]", details: configDetails, run: cmdConfig},
-		{name: "secret", section: "Set up", summary: "Store or remove a secret used by channels",
+		{name: "secret", section: "Set up", summary: "Store or remove a secret used by channels and database monitors",
 			usage: "secret set <NAME> | secret delete <NAME> [flags]", details: secretDetails, run: cmdSecret},
 		{name: "test", section: "Set up", summary: "Send a test alert, or run one monitor once",
 			usage: "test channel <name> | test monitor <id> [flags]", details: testDetails, run: cmdTest},
@@ -166,19 +166,24 @@ func newEnvelope(command string, err error) envelope {
 }
 
 func writeJSON(stdout, stderr io.Writer, v any) int {
-	if err := output.JSON(stdout, v); err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitInvalid
-	}
-	return exitOK
+	return jsonWritten(stderr, output.JSON(stdout, v), nil)
 }
 
 // finishJSON writes v and returns the exit code that matches err.
 func finishJSON(stdout, stderr io.Writer, v any, err error) int {
-	if c := writeJSON(stdout, stderr, v); c != exitOK {
-		return c
+	return jsonWritten(stderr, output.JSON(stdout, v), err)
+}
+
+// finishCompactJSON is finishJSON for answers too long to read by eye.
+func finishCompactJSON(stdout, stderr io.Writer, v any, err error) int {
+	return jsonWritten(stderr, output.CompactJSON(stdout, v), err)
+}
+
+func jsonWritten(stderr io.Writer, writeErr, err error) int {
+	if writeErr != nil {
+		fmt.Fprintln(stderr, writeErr)
 	}
-	if err != nil {
+	if writeErr != nil || err != nil {
 		return exitInvalid
 	}
 	return exitOK

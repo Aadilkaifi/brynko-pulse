@@ -18,6 +18,7 @@ import (
 
 	"github.com/Aadilkaifi/brynko-pulse/internal/engine"
 	"github.com/Aadilkaifi/brynko-pulse/internal/fsutil"
+	"github.com/Aadilkaifi/brynko-pulse/internal/platform/host"
 )
 
 const (
@@ -91,6 +92,9 @@ type Snapshot struct {
 	Monitors map[string]MonitorStatus `json:"monitors"`
 	Channels map[string]ChannelStatus `json:"channels"`
 	Watchdog *WatchdogStatus          `json:"watchdog,omitempty"` // set when the watchdog is on
+	// Access is what the service may read beyond its own files, measured by itself. Nil where
+	// the system has no such choice.
+	Access *host.Rights `json:"access,omitempty"`
 }
 
 // WatchdogStatus is how the last check-ins with the brynko relay went.

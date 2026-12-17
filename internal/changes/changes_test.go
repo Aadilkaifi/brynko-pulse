@@ -137,6 +137,19 @@ func TestAMachineUpForDaysIsNotARestart(t *testing.T) {
 	}
 }
 
+// rewrite changes a file's contents and its time. On some kernels two writes in a row get the
+// same time, and contents of the same length would then look unchanged.
+func rewrite(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Minute)
+	if err := os.Chtimes(p, later, later); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestConfigFileChanges(t *testing.T) {
 	etc := t.TempDir()
 	conf := filepath.Join(etc, "app.conf")
@@ -168,8 +181,8 @@ func TestConfigFileChanges(t *testing.T) {
 	}
 
 	r.Emit(host.Change{At: t0.Add(time.Minute), Kind: host.ChangeSudo, Who: "ubuntu", What: "vim app.conf", Detail: "in " + etc})
-	write(conf, "listen 8080\nworkers 2\ndb_password = hunter3\n")
-	write(filepath.Join(etc, ".env"), "TOKEN=xyz\n")
+	rewrite(t, conf, "listen 8080\nworkers 2\ndb_password = hunter3\n")
+	rewrite(t, filepath.Join(etc, ".env"), "TOKEN=xyz\n")
 	write(filepath.Join(sites, "b"), "server b\n")
 	r.ScanFiles(t0.Add(2 * time.Minute))
 	r.ScanFiles(t0.Add(3 * time.Minute)) // nothing new: nothing recorded
@@ -207,7 +220,7 @@ func TestOnlyHiddenValuesChanged(t *testing.T) {
 	_ = os.WriteFile(p, []byte("environment:\n  DB_PASSWORD: one\n"), 0o644)
 	r, dir := newRec(t, Options{Files: func() []string { return []string{p} }})
 	r.ScanFiles(t0)
-	_ = os.WriteFile(p, []byte("environment:\n  DB_PASSWORD: two\n"), 0o644)
+	rewrite(t, p, "environment:\n  DB_PASSWORD: two\n")
 	r.ScanFiles(t0.Add(time.Minute))
 	got := all(t, dir)
 	if len(got) != 1 || !strings.Contains(got[0].Detail, "Only hidden values") {

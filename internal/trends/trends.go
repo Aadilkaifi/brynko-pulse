@@ -1,8 +1,9 @@
 // Copyright 2026 Brynko Technologies
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package trends keeps the machine's own readings over time (CPU, memory, swap, load and
-// disks), so a person or a program can see how they changed and when a disk will fill.
+// Package trends keeps readings over time, so a person or a program can see how they changed
+// and when a disk will fill: the machine's own (CPU, memory, swap, load and disks), and
+// what monitors and containers read.
 //
 // One reading a minute is kept for a day; 15-minute averages for 14 days; hourly averages
 // for 90 days. Each level is a JSON Lines file in the data folder, a few MB in all.
@@ -117,7 +118,11 @@ func appendPoint(dir string, l Level, p Point) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, l.file), os.O_CREATE|os.O_APPEND|os.O_WRONLY, filePerm)
+	return appendLine(filepath.Join(dir, l.file), line)
+}
+
+func appendLine(path string, line []byte) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, filePerm)
 	if err != nil {
 		return err
 	}

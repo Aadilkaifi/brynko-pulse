@@ -1,0 +1,30 @@
+{
+ "format": {
+  "v": 1,
+  "kind": "json",
+  "time": {
+   "key": "ts",
+   "as": "epoch"
+  },
+  "method": {
+   "key": "method"
+  },
+  "path": {
+   "key": "uri"
+  },
+  "status": {
+   "key": "status"
+  },
+  "took": {
+   "key": "duration",
+   "unit": "s"
+  }
+ },
+ "options": {
+  "step": 60,
+  "page_step": 900,
+  "since": 0,
+  "tz_seconds": 0,
+  "ignore": []
+ }
+}

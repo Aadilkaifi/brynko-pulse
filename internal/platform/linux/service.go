@@ -81,8 +81,14 @@ func (p Platform) Install(ctx context.Context, o host.InstallOptions) (host.Inst
 	} else if msg != "" {
 		step(msg)
 	}
+	rights.Logs = o.Logs == host.AccessAllow
+	logSteps, logWarnings, err := setWebLogAccess(ctx, u, o, rights.Journal)
+	res.Steps, res.Warnings = append(res.Steps, logSteps...), append(res.Warnings, logWarnings...)
+	if err != nil {
+		return res, err
+	}
 	for _, f := range unreadable(o.LogFiles, u) {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%s may not be readable by %s. Let it read the file, for example: sudo usermod -aG adm %s",
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%s may not be readable by %s. For a web server log run sudo pulse install --logs; else let it read the file, for example: sudo usermod -aG adm %s",
 			f, serviceUser, serviceUser))
 	}
 	res.Rights = &rights
@@ -90,7 +96,7 @@ func (p Platform) Install(ctx context.Context, o host.InstallOptions) (host.Inst
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%d journal log monitor(s) cannot read the journal: pulse has no journal access. Run sudo pulse install --journal to allow them.", o.JournalMonitors))
 	}
 	if o.ContainerMonitors > 0 && !rights.Docker {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("%d container monitor(s) cannot reach Docker: pulse has no Docker access. Run sudo pulse install --docker to allow them.", o.ContainerMonitors))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%d monitor(s) cannot reach Docker: pulse has no Docker access. Run sudo pulse install --docker to allow them.", o.ContainerMonitors))
 	}
 
 	if bin == packagedBinary {
@@ -326,13 +332,27 @@ func unreadable(files []string, u *user.User) []string {
 		if err != nil {
 			continue // may appear later
 		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if fi.Mode().Perm()&0o004 != 0 || ok && fi.Mode().Perm()&0o040 != 0 && slices.Contains(groups, strconv.Itoa(int(st.Gid))) {
-			continue
+		ok := permits(fi, 0o4, groups)
+		for dir := filepath.Dir(f); ok && dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+			if fi, err := os.Stat(dir); err == nil {
+				ok = permits(fi, 0o1, groups)
+			}
 		}
-		out = append(out, f)
+		if !ok {
+			out = append(out, f)
+		}
 	}
 	return out
+}
+
+// permits reports whether everyone, or a member of the groups, has the right (4 to read, 1 to
+// go into a folder).
+func permits(fi fs.FileInfo, right fs.FileMode, groups []string) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if ok && slices.Contains(groups, strconv.Itoa(int(st.Gid))) {
+		return fi.Mode().Perm()&(right<<3) != 0
+	}
+	return fi.Mode().Perm()&right != 0
 }
 
 // shareConfig gives the service group read access without changing the owner,

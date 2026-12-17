@@ -1,0 +1,32 @@
+{
+ "format": {
+  "v": 1,
+  "kind": "fields",
+  "sep": " ",
+  "base": "start",
+  "time": {
+   "at": 0,
+   "as": "epoch_ms"
+  },
+  "method": {
+   "at": 2
+  },
+  "path": {
+   "at": 3
+  },
+  "status": {
+   "at": 1
+  },
+  "took": {
+   "at": -1,
+   "unit": "s"
+  }
+ },
+ "options": {
+  "step": 60,
+  "page_step": 900,
+  "since": 0,
+  "tz_seconds": 0,
+  "ignore": []
+ }
+}

@@ -1,0 +1,25 @@
+{
+ "format": {
+  "v": 1,
+  "kind": "fields",
+  "sep": " ",
+  "base": "start",
+  "time": {
+   "at": 3,
+   "as": "clf"
+  },
+  "request": {
+   "at": 4
+  },
+  "status": {
+   "at": 5
+  }
+ },
+ "options": {
+  "step": 60,
+  "page_step": 900,
+  "since": 0,
+  "tz_seconds": 0,
+  "ignore": []
+ }
+}

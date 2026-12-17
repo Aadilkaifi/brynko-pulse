@@ -74,30 +74,41 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 // capped at limit bytes, the run ends after timeout, and prepare (the platform's
 // PrepareCommand) may drop rights first. It returns the exit code and the output.
 func RunProgram(ctx context.Context, prepare func(*exec.Cmd) error, argv []string, timeout time.Duration, limit int) (int, string, error) {
+	out := &limitedBuffer{n: limit}
+	code, err := runCommand(ctx, prepare, argv, timeout, func(cmd *exec.Cmd) {
+		cmd.Stdout, cmd.Stderr = out, out
+	})
+	if err != nil {
+		return 0, "", err
+	}
+	return code, strings.TrimSpace(out.buf.String()), nil
+}
+
+// runCommand runs argv and returns its exit code. setUp connects it, after prepare has
+// had its say.
+func runCommand(ctx context.Context, prepare func(*exec.Cmd) error, argv []string, timeout time.Duration, setUp func(*exec.Cmd)) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	// The argument list goes straight to the program: there is no shell to inject into.
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	out := &limitedBuffer{n: limit}
-	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
 	if prepare != nil {
 		if err := prepare(cmd); err != nil {
-			return 0, "", err
+			return 0, err
 		}
 	}
+	setUp(cmd)
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
-		return 0, "", fmt.Errorf("%s did not finish within %v", argv[0], timeout)
+		return 0, fmt.Errorf("%s did not finish within %v", argv[0], timeout)
 	}
-	code := 0
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		code = exitErr.ExitCode()
+		return exitErr.ExitCode(), nil
 	} else if err != nil {
-		return 0, "", fmt.Errorf("cannot run %s: %w", argv[0], err)
+		return 0, fmt.Errorf("cannot run %s: %w", argv[0], err)
 	}
-	return code, strings.TrimSpace(out.buf.String()), nil
+	return 0, nil
 }
 
 func (c *command) Check(ctx context.Context) (rule.Values, error) {

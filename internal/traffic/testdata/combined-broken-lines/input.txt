@@ -1,0 +1,15 @@
+
+garbage line
+1.2.3.4 - - [15/Dec/2026:10:24:00 +0000] "" 400 0 "-" "-"
+1.2.3.4 - - [15/Dec/2026:10:24:00 +0000] "-" 408 0 "-" "-"
+1.2.3.4 - - [15/Dec/2026:10:24:00 +0000] "\x16\x03\x01" 400 157 "-" "-"
+1.2.3.4 - jo [15/Dec/2026:10:24:00 +0000] "OPTIONS * HTTP/1.1" 200 0 "-" "-"
+1.2.3.4 - - [15/Dec/2026:10:25:00 +0000] "GET http://shop.example.com/abs?x=1 HTTP/1.1" 200 5 "-" "-"
+1.2.3.4 - - [15/Dec/2026:10:25:00 +0000] "GET http://shop.example.com HTTP/1.1" 200 5 "-" "-"
+1.2.3.4 - - [31/Foo/2026:10:00:00 +0000] "GET /x HTTP/1.1" 200 5 "-" "-"
+1.2.3.4 - - [15/Dec/2026:10:25:01 +0000] "GET /x HTTP/1.1" 999 5 "-" "-"
+1.2.3.4 - - [15/Dec/2026:10:25:01 +0000] "get /lower HTTP/1.1" 200 5 "-" "-"
+1.2.3.4 - - [15/Dec/2026:10:25:02 +0000] "GET /half
+1.2.3.4 - - [15/Dec/2026:10:25:03 +0000] "POST /ok HTTP/2.0" 503 5 "-" "unterminated
+1.2.3.4 - - [15/Dec/2026:10:25:04 +0000] "GET /aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa HTTP/1.1" 200 5 "-" "-"
+1.2.3.4 - - [15/Dec/2026:11:24:00 +0000] "GET /partial HTTP/1.1" 200 5
