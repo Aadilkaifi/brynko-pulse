@@ -46,8 +46,8 @@ func TestDescribeUsesTheCatalogsWords(t *testing.T) {
 func TestDescribeConditionReadsAsASentence(t *testing.T) {
 	for cond, want := range map[string]string{
 		"used_percent > 85":  "used space is above 85%",
-		"running == 0":       "not running",
-		"late == 1":          "late",
+		"running == 0":       "it is not running",
+		"late == 1":          "it is late",
 		"days_left < 14":     "days until it expires is below 14 days",
 		"age >= 26h":         "time since it changed is at least 1d 2h",
 		`state != "running"`: `state is not "running"`,

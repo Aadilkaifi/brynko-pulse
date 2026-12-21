@@ -173,7 +173,7 @@ func dockerJSON(ctx context.Context, client *http.Client, path string, answer an
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot reach Docker (is this user in the docker group?): %w", err)
+		return DockerError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

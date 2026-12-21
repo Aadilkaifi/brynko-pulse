@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Aadilkaifi/brynko-pulse/internal/monitor"
 	"github.com/Aadilkaifi/brynko-pulse/internal/platform/host"
 )
 
@@ -114,7 +115,7 @@ func dockerGet[T any](ctx context.Context, client *http.Client, path string, str
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach Docker (is the pulse user in the docker group?): %w", err)
+		return nil, monitor.DockerError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {

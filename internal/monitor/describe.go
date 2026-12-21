@@ -74,9 +74,9 @@ func DescribeCondition(typ string, c rule.Condition) string {
 	label := strings.ToLower(vi.Label)
 	if vi.Kind == "flag" && !c.IsText && (c.Op == "==" || c.Op == "!=") {
 		if (c.Num == 1) == (c.Op == "==") {
-			return label
+			return "it is " + label
 		}
-		return "not " + label
+		return "it is not " + label
 	}
 	var amount string
 	switch {

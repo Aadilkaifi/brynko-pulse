@@ -43,7 +43,12 @@ type Observation struct {
 	Bad    bool   // the alert condition holds, or the check itself failed
 	Clear  bool   // the clear condition holds; used only when Rule.HasClear
 	Detail string // what was measured, for people
+	Failed bool   // the check itself could not run, so the state is not known
 }
+
+// failedChecksToAlert is how many checks in a row must fail to run before that alone
+// alerts. A single one is usually the checked tool being restarted.
+const failedChecksToAlert = 2
 
 // EventKind says what changed.
 type EventKind string
@@ -65,6 +70,9 @@ type Event struct {
 	Since    time.Time     // when the problem started
 	At       time.Time     // when this event happened
 	Duration time.Duration // for resolved events: how long the problem lasted
+	// CheckFailed: the problem is that the check could not run, not a bad reading.
+	// For a resolved event: the problem was only ever that.
+	CheckFailed bool
 }
 
 // State is what the engine remembers about one monitor.
@@ -76,7 +84,10 @@ type State struct {
 	Detail       string      `json:"detail,omitempty"`
 	Changes      []time.Time `json:"changes,omitempty"` // recent alerts and recoveries, for flapping
 	Flapping     bool        `json:"flapping,omitempty"`
-	Rule         string      `json:"rule,omitempty"` // Rule.Key while the problem lasts
+	Rule         string      `json:"rule,omitempty"`          // Rule.Key while the problem lasts
+	FailedChecks int         `json:"failed_checks,omitempty"` // checks in a row that could not run
+	// Unchecked: every bad result of this problem so far was a check that could not run.
+	Unchecked bool `json:"unchecked,omitempty"`
 }
 
 // Engine is safe for concurrent use.
@@ -164,28 +175,37 @@ func human(d time.Duration) string {
 func observe(st *State, id string, r Rule, now time.Time, o Observation) *Event {
 	st.LastChecked = now
 	st.Detail = o.Detail
+	if o.Failed {
+		st.FailedChecks++
+	} else {
+		st.FailedChecks = 0
+	}
 
 	if o.Bad {
 		st.Rule = r.Key // still a problem under the current rule: it is the one to recover from
 		switch st.Status {
 		case Unknown, OK:
-			st.Status, st.ProblemSince = Pending, now
+			st.Status, st.ProblemSince, st.Unchecked = Pending, now, o.Failed
 			if r.For > 0 {
 				return nil
 			}
 			fallthrough
 		case Pending:
-			if now.Sub(st.ProblemSince) < r.For {
+			st.Unchecked = st.Unchecked && o.Failed
+			if now.Sub(st.ProblemSince) < r.For || o.Failed && st.FailedChecks < failedChecksToAlert {
 				return nil
 			}
 			st.Status, st.LastNotified = Firing, now
-			return &Event{Kind: EventFiring, Monitor: id, Detail: o.Detail, Since: st.ProblemSince, At: now}
+			return &Event{Kind: EventFiring, Monitor: id, Detail: o.Detail, Since: st.ProblemSince, At: now,
+				CheckFailed: o.Failed}
 		case Firing:
+			st.Unchecked = st.Unchecked && o.Failed
 			if now.Sub(st.LastNotified) < r.Cooldown {
 				return nil
 			}
 			st.LastNotified = now
-			return &Event{Kind: EventRepeat, Monitor: id, Detail: o.Detail, Since: st.ProblemSince, At: now}
+			return &Event{Kind: EventRepeat, Monitor: id, Detail: o.Detail, Since: st.ProblemSince, At: now,
+				CheckFailed: o.Failed}
 		}
 		return nil
 	}
@@ -199,11 +219,11 @@ func observe(st *State, id string, r Rule, now time.Time, o Observation) *Event 
 			return nil // between the alert and clear thresholds: still a problem
 		}
 		ev := &Event{Kind: EventResolved, Monitor: id, Detail: o.Detail, Since: st.ProblemSince, At: now,
-			Duration: now.Sub(st.ProblemSince)}
+			Duration: now.Sub(st.ProblemSince), CheckFailed: st.Unchecked}
 		*st = State{Status: OK, LastChecked: now, Detail: o.Detail, Changes: st.Changes, Flapping: st.Flapping}
 		return ev
 	default:
-		st.Status, st.ProblemSince = OK, time.Time{}
+		st.Status, st.ProblemSince, st.Unchecked = OK, time.Time{}, false
 		return nil
 	}
 }
@@ -220,7 +240,8 @@ func (e *Engine) Remind(id string, now time.Time) *Event {
 	}
 	st.LastNotified = now
 	e.states[id] = st
-	return &Event{Kind: EventFiring, Monitor: id, Detail: st.Detail, Since: st.ProblemSince, At: now}
+	return &Event{Kind: EventFiring, Monitor: id, Detail: st.Detail, Since: st.ProblemSince, At: now,
+		CheckFailed: st.FailedChecks > 0}
 }
 
 // Get returns one monitor's state; Unknown when it has not been checked.

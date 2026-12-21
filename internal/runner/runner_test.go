@@ -91,6 +91,55 @@ func TestRunFiresAndResolves(t *testing.T) {
 	}
 }
 
+// A check that cannot run alerts only when the next one cannot run either, says so, and
+// its recovery says the monitor can be checked again.
+func TestACheckThatCannotRunAlertsOnceItFailsTwice(t *testing.T) {
+	var mu sync.Mutex
+	var got []alert.Alert
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var a alert.Alert
+		json.NewDecoder(r.Body).Decode(&a)
+		mu.Lock()
+		got = append(got, a)
+		mu.Unlock()
+	}))
+	defer hook.Close()
+
+	cfgDir, dataDir := t.TempDir(), t.TempDir()
+	ready := filepath.Join(t.TempDir(), "ready")
+	check, _ := json.Marshal([]string{os.Args[0], "-test.run=^TestHelperTouch$", "--", "number", ready})
+	writeFiles(t, cfgDir, map[string]string{
+		"pulse.yaml":    "version: 1\nserver_name: test-box\ndefaults:\n  notify: [hook]\n  interval: 1s\n",
+		"channels.yaml": "channels:\n  hook:\n    type: webhook\n    url: " + hook.URL + "\n",
+		"monitors/m.yaml": "monitors:\n  - id: queue\n    type: command\n    run: " + string(check) +
+			"\n    parse: number\n    alert_when: value < 0\n",
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{ConfigDir: cfgDir, DataDir: dataDir, Platform: platform.Current(),
+			Log: slog.New(slog.NewTextHandler(io.Discard, nil)), SkipSecurityCheck: true, Version: "test"})
+	}()
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(got) >= 1 })
+	os.WriteFile(ready, nil, 0o600)
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(got) >= 2 })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	fired, back := got[0], got[1]
+	if fired.Kind != alert.KindFiring || !fired.CheckFailed || fired.At.Sub(fired.Since) < 500*time.Millisecond ||
+		!strings.HasPrefix(fired.Subject(), "[Cannot check] test-box: queue: ") {
+		t.Fatalf("first alert = %+v (%s)", fired, fired.Subject())
+	}
+	if back.Kind != alert.KindResolved || !back.CheckFailed || !strings.Contains(back.Subject(), "can be checked again") {
+		t.Fatalf("second alert = %+v (%s)", back, back.Subject())
+	}
+}
+
 // Right after an install, `pulse status` must find a state, not report pulse as never run until the
 // first save tick five seconds later.
 func TestRunReportsAsSoonAsItStarts(t *testing.T) {

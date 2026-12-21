@@ -62,6 +62,56 @@ func TestHTMLEscapesWhatChecksReport(t *testing.T) {
 	}
 }
 
+// A check that could not run says so, and never reads as the monitored thing failing.
+func TestACheckThatCouldNotRunReadsAsUnknown(t *testing.T) {
+	at := time.Date(2026, 12, 21, 11, 20, 26, 0, time.UTC)
+	a := Alert{Server: "Control-S", ServerAddress: "103.197.77.67", Monitor: "container-db", MonitorName: "postgres-18-db-1",
+		TypeLabel: "Container", Kind: KindFiring, Severity: "warning", CheckFailed: true,
+		Detail: CheckFailedPrefix + "Docker did not answer in time; it may be restarting or busy",
+		Rule:   "it is not running", Since: at.Add(-30 * time.Second), At: at}
+	want := "[Cannot check] Control-S: postgres-18-db-1: Docker did not answer in time; it may be restarting or busy"
+	if got := a.Subject(); got != want {
+		t.Errorf("subject = %q, want %q", got, want)
+	}
+	text, html := a.Text(), a.HTML()
+	for _, s := range []string{text, html} {
+		if !strings.Contains(s, notKnown) {
+			t.Errorf("does not say the state is unknown:\n%s", s)
+		}
+		if strings.Contains(s, "Alerts when") || strings.Contains(s, "check failed:") {
+			t.Errorf("reads like a real failure:\n%s", s)
+		}
+	}
+	if !strings.HasPrefix(text, "CANNOT CHECK on Control-S") {
+		t.Errorf("text:\n%s", text)
+	}
+
+	a.Kind = KindRepeat
+	if got := a.Subject(); !strings.HasPrefix(got, "[Still cannot check] Control-S: postgres-18-db-1: Docker did not") {
+		t.Errorf("repeat subject = %q", got)
+	}
+
+	back := Alert{Server: "Control-S", Monitor: "container-db", MonitorName: "postgres-18-db-1", Kind: KindResolved,
+		Severity: "warning", CheckFailed: true, Detail: "Running", Duration: 36 * time.Second, At: at}
+	if got := back.Subject(); got != "[Resolved] Control-S: postgres-18-db-1 can be checked again after 36s" {
+		t.Errorf("resolved subject = %q", got)
+	}
+	if !strings.Contains(back.Text(), "Now       Running") {
+		t.Errorf("resolved text:\n%s", back.Text())
+	}
+}
+
+func TestARealProblemKeepsItsRule(t *testing.T) {
+	a := Alert{Server: "Control-S", MonitorName: "postgres-18-db-1", Kind: KindFiring, Severity: "warning",
+		Detail: "Not running", Rule: "it is not running"}
+	if got := a.Subject(); got != "[Warning] Control-S: postgres-18-db-1: Not running" {
+		t.Errorf("subject = %q", got)
+	}
+	if !strings.Contains(a.Text(), "Alerts when it is not running.") || strings.Contains(a.Text(), notKnown) {
+		t.Errorf("text:\n%s", a.Text())
+	}
+}
+
 func TestAtLeast(t *testing.T) {
 	if !AtLeast("critical", "warning") || AtLeast("info", "critical") || !AtLeast("warning", "warning") {
 		t.Fatal("severity ordering is wrong")

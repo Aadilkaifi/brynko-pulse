@@ -189,7 +189,7 @@ func (c *container) Check(ctx context.Context) (rule.Values, error) {
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach Docker (is the pulse user in the docker group?): %w", err)
+		return nil, DockerError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
@@ -237,7 +237,7 @@ func RestartContainer(ctx context.Context, name string) error {
 	}
 	resp, err := DockerClient(60 * time.Second).Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot reach Docker (is the pulse user in the docker group?): %w", err)
+		return DockerError(err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {

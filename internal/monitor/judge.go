@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/Aadilkaifi/brynko-pulse/internal/alert"
 	"github.com/Aadilkaifi/brynko-pulse/internal/rule"
 )
 
@@ -53,7 +54,7 @@ func Judge(typ string, chk Checker, alertC rule.Condition, clearC *rule.Conditio
 	var open *NotJudged
 	if err != nil && !errors.As(err, &open) {
 		var blind *Blind
-		return Verdict{Bad: true, Failed: true, Blind: errors.As(err, &blind), Detail: "check failed: " + err.Error()}
+		return Verdict{Bad: true, Failed: true, Blind: errors.As(err, &blind), Detail: alert.CheckFailedPrefix + err.Error()}
 	}
 	if open != nil && slices.Contains(open.Metrics, alertC.Metric) {
 		return Verdict{Clear: true, Detail: "Not judged: " + open.Why}

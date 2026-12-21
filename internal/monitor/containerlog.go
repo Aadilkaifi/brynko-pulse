@@ -73,7 +73,7 @@ func (l *containerLog) get(ctx context.Context, client *http.Client, path string
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach Docker. To let pulse use it, run: sudo pulse install --docker (%w)", err)
+		return nil, DockerError(err)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:

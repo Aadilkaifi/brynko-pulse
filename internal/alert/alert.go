@@ -46,6 +46,21 @@ type Alert struct {
 	Duration time.Duration `json:"duration_ns,omitempty"`
 	// Heal says what self-healing did about it, in words, when it did something.
 	Heal string `json:"heal,omitempty"`
+	// CheckFailed: pulse could not run the check, so whether the monitored thing works is
+	// not known. On a resolved alert: the problem was only ever that.
+	CheckFailed bool `json:"check_failed,omitempty"`
+}
+
+// CheckFailedPrefix starts the detail of a check that could not run. Status and check output
+// keep it (programs read it); alert messages leave it out.
+const CheckFailedPrefix = "check failed: "
+
+// notKnown stands in for the rule when the check could not run: the rule was not judged.
+const notKnown = "Whether it is working is not known until pulse can check it again."
+
+// unchecked reports whether this alert is about a check that could not run.
+func (a Alert) unchecked() bool {
+	return a.CheckFailed && (a.Kind == KindFiring || a.Kind == KindRepeat || a.Kind == "")
 }
 
 var severityRank = map[string]int{"info": 0, "warning": 1, "critical": 2}
@@ -57,6 +72,12 @@ func AtLeast(sev, min string) bool {
 
 // state is the word an alert leads with.
 func (a Alert) state() string {
+	switch {
+	case a.unchecked() && a.Kind == KindRepeat:
+		return "Still cannot check"
+	case a.unchecked():
+		return "Cannot check"
+	}
 	switch a.Kind {
 	case KindResolved:
 		return "Resolved"
@@ -85,6 +106,9 @@ func (a Alert) state() string {
 func (a Alert) Headline() string {
 	switch a.Kind {
 	case KindResolved:
+		if a.CheckFailed {
+			return fmt.Sprintf("%s can be checked again after %s", a.MonitorName, Human(a.Duration))
+		}
 		return fmt.Sprintf("%s is back to normal after %s", a.MonitorName, Human(a.Duration))
 	case KindHealed:
 		return fmt.Sprintf("%s was fixed by pulse after %s", a.MonitorName, Human(a.Duration))
@@ -94,10 +118,14 @@ func (a Alert) Headline() string {
 		}
 		return a.Detail
 	}
-	if a.Detail == "" {
+	detail := a.Detail
+	if a.unchecked() {
+		detail = strings.Replace(detail, CheckFailedPrefix, "", 1)
+	}
+	if detail == "" {
 		return a.MonitorName
 	}
-	return a.MonitorName + ": " + a.Detail
+	return a.MonitorName + ": " + detail
 }
 
 // Subject is a one-line summary, used as an email subject: the state first, then
@@ -145,6 +173,9 @@ func (a Alert) facts() []fact {
 }
 
 func (a Alert) rule() string {
+	if a.unchecked() {
+		return notKnown
+	}
 	if a.Rule != "" {
 		return "Alerts when " + a.Rule + "."
 	}
@@ -154,17 +185,24 @@ func (a Alert) rule() string {
 	return ""
 }
 
+// Note is the line under the headline: the rule in words while it fails, what flapping
+// means, or that the state is unknown when the check could not run.
+func (a Alert) Note() string {
+	switch a.Kind {
+	case KindFiring, KindRepeat, KindHealFailed, "":
+		return a.rule()
+	case KindFlapping, KindSettled:
+		return a.Detail
+	}
+	return ""
+}
+
 // Text is the full message in plain text.
 func (a Alert) Text() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s on %s\n\n%s\n", strings.ToUpper(a.state()), a.Server, a.Headline())
-	switch a.Kind {
-	case KindFiring, KindRepeat, KindHealFailed, "":
-		if r := a.rule(); r != "" {
-			b.WriteString(r + "\n")
-		}
-	case KindFlapping, KindSettled:
-		b.WriteString(a.Detail + "\n")
+	if n := a.Note(); n != "" {
+		b.WriteString(n + "\n")
 	}
 	b.WriteString("\n")
 	for _, f := range a.facts() {
@@ -199,7 +237,6 @@ var htmlTmpl = template.Must(template.New("alert").Parse(`<!doctype html>
 <tr><td style="padding:20px 24px 4px">
 <div style="font-size:12px;font-weight:600;letter-spacing:.04em;color:{{.Colour}};text-transform:uppercase">{{.State}} &middot; {{.Server}}</div>
 <div style="font-size:18px;font-weight:600;margin-top:6px;line-height:1.35">{{.Headline}}</div>
-{{if .Rule}}<div style="font-size:13px;color:#5f6368;margin-top:6px">{{.Rule}}</div>{{end}}
 {{if .Note}}<div style="font-size:13px;color:#5f6368;margin-top:6px">{{.Note}}</div>{{end}}
 </td></tr>
 <tr><td style="padding:14px 24px 22px">
@@ -214,15 +251,9 @@ var htmlTmpl = template.Must(template.New("alert").Parse(`<!doctype html>
 // severity, the headline, the rule in words and the facts. No images, no links to load.
 func (a Alert) HTML() string {
 	data := struct {
-		Colour, State, Server, Headline, Rule, Note string
-		Facts                                       []fact
-	}{Colour: a.colour(), State: a.state(), Server: a.Server, Headline: a.Headline(), Facts: a.facts()}
-	switch a.Kind {
-	case KindFiring, KindRepeat, KindHealFailed, "":
-		data.Rule = a.rule()
-	case KindFlapping, KindSettled:
-		data.Note = a.Detail
-	}
+		Colour, State, Server, Headline, Note string
+		Facts                                 []fact
+	}{Colour: a.colour(), State: a.state(), Server: a.Server, Headline: a.Headline(), Note: a.Note(), Facts: a.facts()}
 	var b bytes.Buffer
 	if err := htmlTmpl.Execute(&b, data); err != nil {
 		return "<pre>" + template.HTMLEscapeString(a.Text()) + "</pre>"

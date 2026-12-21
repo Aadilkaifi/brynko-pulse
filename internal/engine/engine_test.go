@@ -11,18 +11,19 @@ import (
 var t0 = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
 type step struct {
-	at    time.Duration
-	bad   bool
-	clear bool
-	want  EventKind // "" means no event
-	state Status
+	at     time.Duration
+	bad    bool
+	clear  bool
+	failed bool      // the check could not run (counts as bad)
+	want   EventKind // "" means no event
+	state  Status
 }
 
 func run(t *testing.T, r Rule, steps []step) {
 	t.Helper()
 	e := New(nil)
 	for i, s := range steps {
-		ev := e.Observe("m", r, t0.Add(s.at), Observation{Bad: s.bad, Clear: s.clear})
+		ev := e.Observe("m", r, t0.Add(s.at), Observation{Bad: s.bad || s.failed, Clear: s.clear, Failed: s.failed})
 		got := EventKind("")
 		if ev != nil {
 			got = ev.Kind
@@ -58,6 +59,77 @@ func TestNoForFiresImmediately(t *testing.T) {
 	run(t, Rule{Cooldown: time.Hour}, []step{
 		{at: 0, bad: true, want: EventFiring, state: Firing},
 	})
+}
+
+func TestACheckThatCannotRunAlertsOnTheSecondFailure(t *testing.T) {
+	// A Docker restart: one check gets no answer, the next one works again. Nobody hears of it.
+	run(t, Rule{Cooldown: time.Hour}, []step{
+		{at: 0, failed: true, state: Pending},
+		{at: 30 * time.Second, state: OK},
+	})
+	// Docker stays unreachable: the second failure in a row alerts.
+	run(t, Rule{Cooldown: time.Hour}, []step{
+		{at: 0, failed: true, state: Pending},
+		{at: 30 * time.Second, failed: true, want: EventFiring, state: Firing},
+		{at: time.Minute, want: EventResolved, state: OK},
+	})
+	// A real problem still alerts at once, and so does a failure right after a bad reading.
+	run(t, Rule{Cooldown: time.Hour}, []step{
+		{at: 0, bad: true, want: EventFiring, state: Firing},
+	})
+	run(t, Rule{For: time.Minute, Cooldown: time.Hour}, []step{
+		{at: 0, bad: true, state: Pending},
+		{at: 30 * time.Second, failed: true, state: Pending},
+		{at: time.Minute, failed: true, want: EventFiring, state: Firing},
+	})
+}
+
+func TestForStillAppliesToChecksThatCannotRun(t *testing.T) {
+	run(t, Rule{For: 2 * time.Minute, Cooldown: time.Hour}, []step{
+		{at: 0, failed: true, state: Pending},
+		{at: 30 * time.Second, failed: true, state: Pending},
+		{at: 2 * time.Minute, failed: true, want: EventFiring, state: Firing},
+	})
+}
+
+func TestEventsSayWhenTheCheckCouldNotRun(t *testing.T) {
+	e := New(nil)
+	r := Rule{Cooldown: time.Minute}
+	fail := Observation{Bad: true, Failed: true, Detail: "check failed: Docker did not answer in time"}
+	if ev := e.Observe("m", r, t0, fail); ev != nil {
+		t.Fatalf("first failure alerted: %+v", ev)
+	}
+	if ev := e.Observe("m", r, t0.Add(30*time.Second), fail); ev == nil || !ev.CheckFailed || !ev.Since.Equal(t0) {
+		t.Fatalf("second failure = %+v, want a firing event that could not check, since the first", ev)
+	}
+	if ev := e.Remind("m", t0.Add(40*time.Second)); ev == nil || !ev.CheckFailed {
+		t.Fatalf("reminder = %+v", ev)
+	}
+	// The check runs again and finds the container stopped: a real problem now.
+	if ev := e.Observe("m", r, t0.Add(2*time.Minute), Observation{Bad: true, Detail: "Not running"}); ev == nil ||
+		ev.Kind != EventRepeat || ev.CheckFailed {
+		t.Fatalf("repeat after a real reading = %+v", ev)
+	}
+	if ev := e.Observe("m", r, t0.Add(3*time.Minute), Observation{Detail: "Running"}); ev == nil || ev.CheckFailed {
+		t.Fatalf("resolved after a real problem = %+v, want CheckFailed false", ev)
+	}
+
+	e.Observe("n", r, t0, fail)
+	e.Observe("n", r, t0.Add(30*time.Second), fail)
+	if ev := e.Observe("n", r, t0.Add(time.Minute), Observation{Detail: "Running"}); ev == nil ||
+		ev.Kind != EventResolved || !ev.CheckFailed {
+		t.Fatalf("resolved after only failed checks = %+v, want CheckFailed", ev)
+	}
+}
+
+func TestFailedChecksAreRememberedAcrossARestart(t *testing.T) {
+	e := New(nil)
+	r := Rule{Cooldown: time.Hour}
+	e.Observe("m", r, t0, Observation{Bad: true, Failed: true})
+	again := New(e.Snapshot())
+	if ev := again.Observe("m", r, t0.Add(30*time.Second), Observation{Bad: true, Failed: true}); ev == nil {
+		t.Fatal("the failure before the restart was forgotten")
+	}
 }
 
 func TestCooldownRepeats(t *testing.T) {

@@ -178,7 +178,9 @@ sudo usermod -aG brynko-pulse backupuser
 | `... holds secrets but other users can read or change it` | `sudo chmod 640 /etc/brynko-pulse/secrets.env` |
 | `X is not set. Add it to secrets.env` | Add `X=value` to `secrets.env`, then reload |
 | A channel shows `last delivery failed` | `sudo pulse test channel <name>` prints the provider's error |
-| `cannot reach Docker` | pulse was installed with `--no-docker`; run `sudo pulse install --docker` |
+| `pulse is not allowed to use Docker` | pulse was installed with `--no-docker`; run `sudo pulse install --docker` |
+| `Docker did not answer in time` | Docker is restarting or overloaded. pulse checks again within 30 seconds; if it stays, check `systemctl status docker` |
+| `Docker is not running` | Start it: `sudo systemctl start docker` |
 | A log monitor never matches | Check the service user can read the file; `sudo pulse install` warns about unreadable files |
 | A traffic monitor says the log may not be read | Run `sudo pulse install --logs` |
 | A database monitor says a program is missing | Install the engine's client program on this server; the message names the package |

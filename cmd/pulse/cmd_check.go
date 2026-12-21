@@ -171,7 +171,7 @@ func checkMonitor(ctx context.Context, cfg *config.Config, m config.Monitor, dat
 	res := monitorTest{Monitor: eff.ID, Type: eff.Type, Values: rule.Values{}, Condition: alertC.Raw}
 	if t, ok := chk.(monitor.Tester); ok {
 		if err := t.Test(ctx); err != nil {
-			res.WouldAlert, res.Detail = true, "check failed: "+err.Error()
+			res.WouldAlert, res.Detail = true, alert.CheckFailedPrefix+err.Error()
 			return res, nil
 		}
 	}
