@@ -94,6 +94,9 @@ func TestRunFiresAndResolves(t *testing.T) {
 // A check that cannot run alerts only when the next one cannot run either, says so, and
 // its recovery says the monitor can be checked again.
 func TestACheckThatCannotRunAlertsOnceItFailsTwice(t *testing.T) {
+	old := engine.FailedFor
+	engine.FailedFor = time.Second
+	t.Cleanup(func() { engine.FailedFor = old })
 	var mu sync.Mutex
 	var got []alert.Alert
 	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +134,7 @@ func TestACheckThatCannotRunAlertsOnceItFailsTwice(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	fired, back := got[0], got[1]
-	if fired.Kind != alert.KindFiring || !fired.CheckFailed || fired.At.Sub(fired.Since) < 500*time.Millisecond ||
+	if fired.Kind != alert.KindFiring || !fired.CheckFailed || fired.At.Sub(fired.Since) < time.Second ||
 		!strings.HasPrefix(fired.Subject(), "[Cannot check] test-box: queue: ") {
 		t.Fatalf("first alert = %+v (%s)", fired, fired.Subject())
 	}

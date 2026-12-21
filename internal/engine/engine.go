@@ -46,9 +46,10 @@ type Observation struct {
 	Failed bool   // the check itself could not run, so the state is not known
 }
 
-// failedChecksToAlert is how many checks in a row must fail to run before that alone
-// alerts. A single one is usually the checked tool being restarted.
-const failedChecksToAlert = 2
+// FailedFor is how long checks must keep failing to run, over at least two checks,
+// before that alone alerts: a single failure is usually the checked tool restarting.
+// A variable only so tests can shorten it.
+var FailedFor = 30 * time.Second
 
 // EventKind says what changed.
 type EventKind string
@@ -86,6 +87,7 @@ type State struct {
 	Flapping     bool        `json:"flapping,omitempty"`
 	Rule         string      `json:"rule,omitempty"`          // Rule.Key while the problem lasts
 	FailedChecks int         `json:"failed_checks,omitempty"` // checks in a row that could not run
+	FailingSince time.Time   `json:"failing_since,omitzero"`  // the first of them
 	// Unchecked: every bad result of this problem so far was a check that could not run.
 	Unchecked bool `json:"unchecked,omitempty"`
 }
@@ -101,6 +103,8 @@ type Engine struct {
 func New(saved map[string]State) *Engine {
 	states := make(map[string]State, len(saved))
 	for k, v := range saved {
+		// pulse did not watch while it was stopped: failures from before count no more.
+		v.FailedChecks, v.FailingSince = 0, time.Time{}
 		states[k] = v
 	}
 	return &Engine{states: states}
@@ -155,6 +159,9 @@ func flap(st *State, id string, r Rule, now time.Time, ev *Event) *Event {
 		state := "It is working."
 		if st.Status == Firing {
 			state = "It is still failing."
+			if st.Unchecked {
+				state = "It still cannot be checked."
+			}
 			st.LastNotified = now
 		}
 		return &Event{Kind: EventSettled, Monitor: id, At: now, Since: st.ProblemSince,
@@ -176,9 +183,12 @@ func observe(st *State, id string, r Rule, now time.Time, o Observation) *Event 
 	st.LastChecked = now
 	st.Detail = o.Detail
 	if o.Failed {
+		if st.FailedChecks == 0 {
+			st.FailingSince = now
+		}
 		st.FailedChecks++
 	} else {
-		st.FailedChecks = 0
+		st.FailedChecks, st.FailingSince = 0, time.Time{}
 	}
 
 	if o.Bad {
@@ -192,14 +202,18 @@ func observe(st *State, id string, r Rule, now time.Time, o Observation) *Event 
 			fallthrough
 		case Pending:
 			st.Unchecked = st.Unchecked && o.Failed
-			if now.Sub(st.ProblemSince) < r.For || o.Failed && st.FailedChecks < failedChecksToAlert {
+			if now.Sub(st.ProblemSince) < r.For || st.Unchecked && !failedLongEnough(st, now) {
 				return nil
 			}
 			st.Status, st.LastNotified = Firing, now
 			return &Event{Kind: EventFiring, Monitor: id, Detail: o.Detail, Since: st.ProblemSince, At: now,
 				CheckFailed: o.Failed}
 		case Firing:
-			st.Unchecked = st.Unchecked && o.Failed
+			if st.Unchecked && !o.Failed {
+				// pulse can check again and finds a real problem: that is news, cooldown or not.
+				st.Unchecked, st.LastNotified = false, now
+				return &Event{Kind: EventFiring, Monitor: id, Detail: o.Detail, Since: st.ProblemSince, At: now}
+			}
 			if now.Sub(st.LastNotified) < r.Cooldown {
 				return nil
 			}
@@ -228,6 +242,11 @@ func observe(st *State, id string, r Rule, now time.Time, o Observation) *Event 
 	}
 }
 
+// failedLongEnough: the check has failed to run at least twice, over FailedFor or longer.
+func failedLongEnough(st *State, now time.Time) bool {
+	return st.FailedChecks >= 2 && now.Sub(st.FailingSince) >= FailedFor
+}
+
 // Remind returns a firing event for a monitor that is still failing and
 // restarts its repeat cooldown, for when earlier alerts were held back. It
 // returns nil when the monitor is not failing.
@@ -241,7 +260,7 @@ func (e *Engine) Remind(id string, now time.Time) *Event {
 	st.LastNotified = now
 	e.states[id] = st
 	return &Event{Kind: EventFiring, Monitor: id, Detail: st.Detail, Since: st.ProblemSince, At: now,
-		CheckFailed: st.FailedChecks > 0}
+		CheckFailed: st.Unchecked || st.FailedChecks > 0}
 }
 
 // Get returns one monitor's state; Unknown when it has not been checked.

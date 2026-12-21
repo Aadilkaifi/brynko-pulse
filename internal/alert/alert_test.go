@@ -103,11 +103,11 @@ func TestACheckThatCouldNotRunReadsAsUnknown(t *testing.T) {
 
 func TestARealProblemKeepsItsRule(t *testing.T) {
 	a := Alert{Server: "Control-S", MonitorName: "postgres-18-db-1", Kind: KindFiring, Severity: "warning",
-		Detail: "Not running", Rule: "it is not running"}
+		Detail: "Not running", Rule: "not running"}
 	if got := a.Subject(); got != "[Warning] Control-S: postgres-18-db-1: Not running" {
 		t.Errorf("subject = %q", got)
 	}
-	if !strings.Contains(a.Text(), "Alerts when it is not running.") || strings.Contains(a.Text(), notKnown) {
+	if !strings.Contains(a.Text(), "Alerts when not running.") || strings.Contains(a.Text(), notKnown) {
 		t.Errorf("text:\n%s", a.Text())
 	}
 }

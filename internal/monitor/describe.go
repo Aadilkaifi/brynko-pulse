@@ -64,7 +64,7 @@ func DescribeValue(typ, name string, value any) string {
 	return vi.Label + ": " + formatAs(info, name, value)
 }
 
-// DescribeCondition words a condition: "used space is above 85%", "it is not running".
+// DescribeCondition words a condition: "used space is above 85%", "not running".
 func DescribeCondition(typ string, c rule.Condition) string {
 	info, _ := Info(typ)
 	vi, ok := valueInfo(info, c.Metric)
@@ -74,9 +74,9 @@ func DescribeCondition(typ string, c rule.Condition) string {
 	label := strings.ToLower(vi.Label)
 	if vi.Kind == "flag" && !c.IsText && (c.Op == "==" || c.Op == "!=") {
 		if (c.Num == 1) == (c.Op == "==") {
-			return "it is " + label
+			return label
 		}
-		return "it is not " + label
+		return "not " + label
 	}
 	var amount string
 	switch {

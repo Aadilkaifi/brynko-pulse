@@ -4,12 +4,30 @@
 package monitor
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/Aadilkaifi/brynko-pulse/internal/rule"
 )
+
+// A missing file, container or stopped replication is the problem itself: judged at once,
+// with no "check failed" in front.
+func TestAProblemAnswerIsARealProblem(t *testing.T) {
+	cond, err := rule.Parse("age > 1d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := Judge("file", nil, cond, nil, nil, &Problem{errors.New("/backup.tar does not exist")})
+	if !v.Bad || v.Failed || v.Blind || v.Detail != "/backup.tar does not exist" {
+		t.Fatalf("%+v", v)
+	}
+	if _, err := (&file{path: filepath.Join(t.TempDir(), "none")}).Check(context.Background()); !errors.As(err, new(*Problem)) {
+		t.Fatalf("a missing file: %v", err)
+	}
+}
 
 // A login that no longer works is pulse's own trouble: it is told, and nothing is restarted for it.
 func TestAnErrorOfTheCheckItselfIsBlind(t *testing.T) {

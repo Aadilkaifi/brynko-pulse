@@ -29,7 +29,7 @@ type file struct{ path string }
 func (c *file) Check(context.Context) (rule.Values, error) {
 	fi, err := os.Stat(c.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s does not exist", c.path)
+		return nil, &Problem{fmt.Errorf("%s does not exist", c.path)}
 	}
 	if err != nil {
 		return nil, err
@@ -193,7 +193,7 @@ func (c *container) Check(ctx context.Context) (rule.Values, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("container %s does not exist", c.name)
+		return nil, &Problem{fmt.Errorf("container %s does not exist", c.name)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("docker engine answered %s", resp.Status)

@@ -403,10 +403,6 @@ func conditions(m config.Monitor, defaultAlert string) (alertC, clearC *rule.Con
 // from turning into a burst of checks.
 const minGap = 250 * time.Millisecond
 
-// failedRetry is the longest wait before checking again after a check could not run:
-// that failure alone alerts only when the next check fails too.
-const failedRetry = 30 * time.Second
-
 // rootCause is the innermost error, for logs: the plain message shown to people
 // leaves out the request that failed.
 func rootCause(err error) error {
@@ -462,7 +458,7 @@ func (r *runner) loop(ctx context.Context, g *generation, m config.Monitor, chk 
 		last = time.Now()
 		next := interval
 		if r.checkOnce(ctx, g, m, chk, alertC, clearC, nudge) {
-			next = min(interval, failedRetry)
+			next = min(interval, engine.FailedFor) // it alerts only if it still fails then
 		}
 		t.Reset(next)
 	}
@@ -503,12 +499,17 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	if !silenced && r.release(m.ID) && ev == nil {
 		// The silence is over: a problem it hid must not stay unreported.
 		if ev = r.eng.Remind(m.ID, now); ev != nil {
-			ev.Detail = "Still failing after the silence ended. " + ev.Detail
+			lead := "Still failing after the silence ended. "
+			if ev.CheckFailed {
+				lead = "Still cannot check after the silence ended. "
+			}
+			ev.Detail = lead + ev.Detail
 		}
 	}
 	var hs heal.Step
 	if p, ok := g.plans[m.ID]; ok {
-		hs = r.healStep(ctx, g, m, p, now, ev, verdict.Blind, nudge)
+		// A fix is never tried while pulse cannot tell whether anything is wrong.
+		hs = r.healStep(ctx, g, m, p, now, ev, verdict.Blind || verdict.Failed, nudge)
 		ev = hs.Send
 	} else if held := r.heals.Take(m.ID); held != nil && ev == nil {
 		ev = held // its heal rule was removed while its alert was held back

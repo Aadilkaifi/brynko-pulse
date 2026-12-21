@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -61,25 +62,42 @@ func TestNoForFiresImmediately(t *testing.T) {
 	})
 }
 
-func TestACheckThatCannotRunAlertsOnTheSecondFailure(t *testing.T) {
-	// A Docker restart: one check gets no answer, the next one works again. Nobody hears of it.
-	run(t, Rule{Cooldown: time.Hour}, []step{
+// A check that cannot run alerts only when pulse still cannot check FailedFor after the first
+// failure, with at least two checks: a Docker restart passes quietly.
+func TestACheckThatCannotRunWaitsBeforeAlerting(t *testing.T) {
+	r := Rule{Cooldown: time.Hour}
+	run(t, r, []step{
 		{at: 0, failed: true, state: Pending},
 		{at: 30 * time.Second, state: OK},
 	})
-	// Docker stays unreachable: the second failure in a row alerts.
-	run(t, Rule{Cooldown: time.Hour}, []step{
+	run(t, r, []step{
 		{at: 0, failed: true, state: Pending},
 		{at: 30 * time.Second, failed: true, want: EventFiring, state: Firing},
 		{at: time.Minute, want: EventResolved, state: OK},
 	})
-	// A real problem still alerts at once, and so does a failure right after a bad reading.
+	// Checked every 10 seconds: the failures must last 30 seconds, not just come twice.
+	run(t, r, []step{
+		{at: 0, failed: true, state: Pending},
+		{at: 10 * time.Second, failed: true, state: Pending},
+		{at: 20 * time.Second, failed: true, state: Pending},
+		{at: 30 * time.Second, failed: true, want: EventFiring, state: Firing},
+	})
+	// A check run right away by an event does not count as the second one either.
+	run(t, r, []step{
+		{at: 0, failed: true, state: Pending},
+		{at: 250 * time.Millisecond, failed: true, state: Pending},
+		{at: 30 * time.Second, state: OK},
+	})
+}
+
+func TestARealProblemIsNotHeldBack(t *testing.T) {
 	run(t, Rule{Cooldown: time.Hour}, []step{
 		{at: 0, bad: true, want: EventFiring, state: Firing},
 	})
+	// Readings showed the problem for the whole of for: a check that cannot run at that
+	// moment does not hold the alert back.
 	run(t, Rule{For: time.Minute, Cooldown: time.Hour}, []step{
 		{at: 0, bad: true, state: Pending},
-		{at: 30 * time.Second, failed: true, state: Pending},
 		{at: time.Minute, failed: true, want: EventFiring, state: Firing},
 	})
 }
@@ -94,7 +112,7 @@ func TestForStillAppliesToChecksThatCannotRun(t *testing.T) {
 
 func TestEventsSayWhenTheCheckCouldNotRun(t *testing.T) {
 	e := New(nil)
-	r := Rule{Cooldown: time.Minute}
+	r := Rule{Cooldown: time.Hour}
 	fail := Observation{Bad: true, Failed: true, Detail: "check failed: Docker did not answer in time"}
 	if ev := e.Observe("m", r, t0, fail); ev != nil {
 		t.Fatalf("first failure alerted: %+v", ev)
@@ -105,10 +123,13 @@ func TestEventsSayWhenTheCheckCouldNotRun(t *testing.T) {
 	if ev := e.Remind("m", t0.Add(40*time.Second)); ev == nil || !ev.CheckFailed {
 		t.Fatalf("reminder = %+v", ev)
 	}
-	// The check runs again and finds the container stopped: a real problem now.
-	if ev := e.Observe("m", r, t0.Add(2*time.Minute), Observation{Bad: true, Detail: "Not running"}); ev == nil ||
-		ev.Kind != EventRepeat || ev.CheckFailed {
-		t.Fatalf("repeat after a real reading = %+v", ev)
+	// The check runs again and finds the container stopped: people hear at once, cooldown or not.
+	if ev := e.Observe("m", r, t0.Add(time.Minute), Observation{Bad: true, Detail: "Not running"}); ev == nil ||
+		ev.Kind != EventFiring || ev.CheckFailed || ev.Detail != "Not running" {
+		t.Fatalf("real problem after cannot check = %+v", ev)
+	}
+	if ev := e.Observe("m", r, t0.Add(90*time.Second), Observation{Bad: true}); ev != nil {
+		t.Fatalf("the cooldown applies again after that: %+v", ev)
 	}
 	if ev := e.Observe("m", r, t0.Add(3*time.Minute), Observation{Detail: "Running"}); ev == nil || ev.CheckFailed {
 		t.Fatalf("resolved after a real problem = %+v, want CheckFailed false", ev)
@@ -122,13 +143,38 @@ func TestEventsSayWhenTheCheckCouldNotRun(t *testing.T) {
 	}
 }
 
-func TestFailedChecksAreRememberedAcrossARestart(t *testing.T) {
+// After a restart (a reboot, often with a slow Docker) the count starts again, so a
+// failure saved long before cannot make the first check alert.
+func TestARestartStartsTheCountAgain(t *testing.T) {
 	e := New(nil)
 	r := Rule{Cooldown: time.Hour}
-	e.Observe("m", r, t0, Observation{Bad: true, Failed: true})
+	fail := Observation{Bad: true, Failed: true}
+	e.Observe("m", r, t0, fail)
 	again := New(e.Snapshot())
-	if ev := again.Observe("m", r, t0.Add(30*time.Second), Observation{Bad: true, Failed: true}); ev == nil {
-		t.Fatal("the failure before the restart was forgotten")
+	if ev := again.Observe("m", r, t0.Add(10*time.Minute), fail); ev != nil {
+		t.Fatalf("alerted on the first check after a restart: %+v", ev)
+	}
+	if ev := again.Observe("m", r, t0.Add(10*time.Minute+30*time.Second), fail); ev == nil {
+		t.Fatal("no alert once it still cannot check 30 s later")
+	}
+}
+
+func TestSettledSaysWhenItStillCannotCheck(t *testing.T) {
+	e := New(nil)
+	r := Rule{Cooldown: time.Hour, FlapChanges: 2, FlapWindow: 10 * time.Minute}
+	fail := Observation{Bad: true, Failed: true}
+	at := t0
+	for range 2 { // fire and resolve: the second change marks it flapping
+		e.Observe("m", r, at, fail)
+		e.Observe("m", r, at.Add(30*time.Second), fail)
+		e.Observe("m", r, at.Add(time.Minute), Observation{})
+		at = at.Add(2 * time.Minute)
+	}
+	e.Observe("m", r, at, fail)
+	e.Observe("m", r, at.Add(30*time.Second), fail)
+	ev := e.Observe("m", r, at.Add(10*time.Minute), fail)
+	if ev == nil || ev.Kind != EventSettled || !strings.Contains(ev.Detail, "It still cannot be checked.") {
+		t.Fatalf("settled = %+v", ev)
 	}
 }
 

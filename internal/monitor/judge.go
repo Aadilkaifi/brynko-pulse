@@ -28,6 +28,13 @@ type Blind struct{ Err error }
 func (e *Blind) Error() string { return e.Err.Error() }
 func (e *Blind) Unwrap() error { return e.Err }
 
+// Problem is an answer that is itself the trouble, such as a missing file or container:
+// a real problem, judged at once, never "could not check".
+type Problem struct{ Err error }
+
+func (e *Problem) Error() string { return e.Err.Error() }
+func (e *Problem) Unwrap() error { return e.Err }
+
 // Explainer is implemented by checkers that can add to an alert what a value alone does
 // not say, such as which pages had the errors. It is asked right after a check.
 type Explainer interface {
@@ -52,6 +59,10 @@ type Verdict struct {
 // Judge compares what a check answered (never ErrNotReady) with the monitor's conditions.
 func Judge(typ string, chk Checker, alertC rule.Condition, clearC *rule.Condition, v rule.Values, err error) Verdict {
 	var open *NotJudged
+	var problem *Problem
+	if errors.As(err, &problem) {
+		return Verdict{Bad: true, Detail: problem.Error()}
+	}
 	if err != nil && !errors.As(err, &open) {
 		var blind *Blind
 		return Verdict{Bad: true, Failed: true, Blind: errors.As(err, &blind), Detail: alert.CheckFailedPrefix + err.Error()}

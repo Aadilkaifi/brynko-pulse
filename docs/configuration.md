@@ -129,10 +129,12 @@ reports right now: `sudo pulse test monitor <id>`.
   does not go on and off around one threshold (alert above 85%, clear below 80%).
 - **Repeats:** while a problem continues, the alert repeats every `cooldown`.
 - **Checks that cannot run:** when pulse cannot check something at all, for example because Docker
-  does not answer while it restarts, it checks again within 30 seconds and alerts only if that
-  fails too. That alert reads "Cannot check" and says the state is not known, so it is never
-  mistaken for the thing itself failing. When the check works again you get "can be checked
-  again", or a normal alert if the check then finds a real problem.
+  does not answer while it restarts, it checks again within 30 seconds and alerts only if it still
+  cannot check 30 seconds after the first failure. That alert reads "Cannot check" and says the
+  state is not known, so it is never mistaken for the thing itself failing, and no fix is tried
+  while it lasts. When the check works again you get "can be checked again", or at once a normal
+  alert if it then finds a real problem. A missing file or container, or stopped replication, is a
+  real problem and alerts as usual.
 - **Storm guard:** above `limits.max_alerts_per_minute` (default 10), pulse sends one summary
   instead of a flood.
 - **Flapping:** a monitor that changes between failing and fine 5 times within 30 minutes sends one
