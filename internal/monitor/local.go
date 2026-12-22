@@ -29,7 +29,7 @@ type file struct{ path string }
 func (c *file) Check(context.Context) (rule.Values, error) {
 	fi, err := os.Stat(c.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s does not exist", c.path)
+		return nil, &Problem{fmt.Errorf("%s does not exist", c.path)}
 	}
 	if err != nil {
 		return nil, err
@@ -189,11 +189,11 @@ func (c *container) Check(ctx context.Context) (rule.Values, error) {
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("cannot reach Docker (is the pulse user in the docker group?): %w", err)
+		return nil, DockerError(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("container %s does not exist", c.name)
+		return nil, &Problem{fmt.Errorf("container %s does not exist", c.name)}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("docker engine answered %s", resp.Status)
@@ -237,7 +237,7 @@ func RestartContainer(ctx context.Context, name string) error {
 	}
 	resp, err := DockerClient(60 * time.Second).Do(req)
 	if err != nil {
-		return fmt.Errorf("cannot reach Docker (is the pulse user in the docker group?): %w", err)
+		return DockerError(err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {

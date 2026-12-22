@@ -121,7 +121,7 @@ func (c *database) Check(ctx context.Context) (rule.Values, error) {
 		return nil, &Blind{errors.New("this database is not a replica (any more), so it has no replication to judge")}
 	case !delay && c.judges("replica_delay_s"):
 		if !rep.Running {
-			return nil, errors.New("replication has stopped, so this replica falls behind")
+			return nil, &Problem{errors.New("replication has stopped, so this replica falls behind")}
 		}
 		return nil, &Blind{errors.New("the database does not say how far behind this replica is")}
 	}

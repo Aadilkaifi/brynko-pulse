@@ -26,7 +26,8 @@ import (
 
 // TestHelperTouch is not a test: a fix starts this binary with "-- touch path" and
 // it creates the file, which is what fixes the monitor below. With "-- exists path"
-// it is the check: exit 1 while the file is missing.
+// it is the check: exit 1 while the file is missing. With "-- number path" it prints 1
+// once the file exists and no number before, so the check cannot be read.
 func TestHelperTouch(t *testing.T) {
 	for i, a := range os.Args {
 		if a != "--" || i+2 >= len(os.Args) {
@@ -36,6 +37,13 @@ func TestHelperTouch(t *testing.T) {
 		case "touch":
 			if err := os.WriteFile(path, []byte("restored"), 0o600); err != nil {
 				os.Exit(1)
+			}
+			os.Exit(0)
+		case "number":
+			if _, err := os.Stat(path); err != nil {
+				fmt.Println("not yet")
+			} else {
+				fmt.Println("1")
 			}
 			os.Exit(0)
 		case "exists":

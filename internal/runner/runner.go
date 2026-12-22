@@ -403,6 +403,18 @@ func conditions(m config.Monitor, defaultAlert string) (alertC, clearC *rule.Con
 // from turning into a burst of checks.
 const minGap = 250 * time.Millisecond
 
+// rootCause is the innermost error, for logs: the plain message shown to people
+// leaves out the request that failed.
+func rootCause(err error) error {
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
+	}
+}
+
 func (r *runner) loop(ctx context.Context, g *generation, m config.Monitor, chk monitor.Checker, alertC, clearC *rule.Condition) {
 	kick := make(chan struct{}, 1)
 	nudge := func() {
@@ -444,12 +456,16 @@ func (r *runner) loop(ctx context.Context, g *generation, m config.Monitor, chk 
 			}
 		}
 		last = time.Now()
-		r.checkOnce(ctx, g, m, chk, alertC, clearC, nudge)
-		t.Reset(interval)
+		next := interval
+		if r.checkOnce(ctx, g, m, chk, alertC, clearC, nudge) {
+			next = min(interval, engine.FailedFor) // it alerts only if it still fails then
+		}
+		t.Reset(next)
 	}
 }
 
-func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor, chk monitor.Checker, alertC, clearC *rule.Condition, nudge func()) {
+// checkOnce runs one check and acts on it. It reports whether the check could not run.
+func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor, chk monitor.Checker, alertC, clearC *rule.Condition, nudge func()) (failed bool) {
 	cctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	values, err := chk.Check(cctx)
 	cancel()
@@ -462,7 +478,11 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	}
 	verdict := monitor.Judge(m.Type, chk, *alertC, clearC, values, err)
 	r.record(m.ID, monitor.Readings(m.ID, m.Type, *alertC, verdict, values)...)
-	obs := engine.Observation{Bad: verdict.Bad, Clear: verdict.Clear, Detail: verdict.Detail}
+	obs := engine.Observation{Bad: verdict.Bad, Clear: verdict.Clear, Detail: verdict.Detail, Failed: verdict.Failed}
+	failed = verdict.Failed
+	if failed {
+		r.o.Log.Debug("check could not run", "monitor", m.ID, "error", rootCause(err).Error())
+	}
 
 	now := time.Now()
 	changes, window := g.cfg.Defaults.FlapLimits()
@@ -479,12 +499,17 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	if !silenced && r.release(m.ID) && ev == nil {
 		// The silence is over: a problem it hid must not stay unreported.
 		if ev = r.eng.Remind(m.ID, now); ev != nil {
-			ev.Detail = "Still failing after the silence ended. " + ev.Detail
+			lead := "Still failing after the silence ended. "
+			if ev.CheckFailed {
+				lead = "Still cannot check after the silence ended. "
+			}
+			ev.Detail = lead + ev.Detail
 		}
 	}
 	var hs heal.Step
 	if p, ok := g.plans[m.ID]; ok {
-		hs = r.healStep(ctx, g, m, p, now, ev, verdict.Blind, nudge)
+		// A fix is never tried while pulse cannot tell whether anything is wrong.
+		hs = r.healStep(ctx, g, m, p, now, ev, verdict.Blind || verdict.Failed, nudge)
 		ev = hs.Send
 	} else if held := r.heals.Take(m.ID); held != nil && ev == nil {
 		ev = held // its heal rule was removed while its alert was held back
@@ -503,7 +528,8 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	a := alert.Alert{Server: g.cfg.ServerName, ServerAddress: g.cfg.ServerAddress, Monitor: m.ID,
 		MonitorName: m.DisplayName(), MonitorType: m.Type, TypeLabel: info.Label,
 		Kind: kind, Severity: severity, Detail: ev.Detail, Condition: alertC.Raw, Heal: hs.Note,
-		Rule: monitor.DescribeCondition(m.Type, *alertC), Since: ev.Since, At: ev.At, Duration: ev.Duration}
+		Rule: monitor.DescribeCondition(m.Type, *alertC), Since: ev.Since, At: ev.At, Duration: ev.Duration,
+		CheckFailed: ev.CheckFailed && (kind == alert.KindFiring || kind == alert.KindRepeat || kind == alert.KindResolved)}
 	rec := store.Record{At: a.At, Kind: a.Kind, Monitor: m.ID, Name: a.MonitorName,
 		Severity: a.Severity, Detail: historyDetail(a), Channels: []string{}}
 	if silenced {
@@ -517,6 +543,7 @@ func (r *runner) checkOnce(ctx context.Context, g *generation, m config.Monitor,
 	if err := r.st.Append(rec); err != nil {
 		r.o.Log.Error("cannot write alert history", "error", err.Error())
 	}
+	return failed
 }
 
 func (r *runner) record(id string, readings ...trends.Reading) {

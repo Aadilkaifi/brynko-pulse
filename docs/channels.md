@@ -118,8 +118,9 @@ Posts each alert as JSON to any URL, for your own tools.
 The body has `server`, `server_address` (when set), `monitor`, `monitor_name`, `monitor_type`,
 `type_label` (the type in words), `kind` (`firing`, `repeat`, `resolved`, `flapping`, `settled`,
 `healed`, `heal_failed`, `summary`, `test`), `severity`, `detail`, `condition`, `rule` (the
-condition in words), `heal` (what [self-healing](self-healing.md) did), `since`, `at` and
-`duration_ns`. Fields with no value are left out. With a `secret`, each request carries `X-Pulse-Timestamp` and
+condition in words), `heal` (what [self-healing](self-healing.md) did), `check_failed` (true when
+pulse could not run the check, so whether the thing works is not known; on `resolved`, the problem
+was only ever that), `since`, `at` and `duration_ns`. Fields with no value are left out. With a `secret`, each request carries `X-Pulse-Timestamp` and
 `X-Pulse-Signature: sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<body>` with the secret. Check
 it, and reject old timestamps, to know the request came from your pulse.
 

@@ -108,6 +108,9 @@ func TestBrynkoRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ := got["alert"].(map[string]any)
+	if note, _ := got["note"].(string); got["headline"] != sample.Headline() || note != sample.Note() {
+		t.Fatalf("relay got headline %q and note %q", got["headline"], got["note"])
+	}
 	if auth != "Bearer bpk_x" || a["monitor"] != "disk" || got["subject"] == "" ||
 		len(got["email"].([]any)) != 1 || len(got["whatsapp"].([]any)) != 1 {
 		t.Fatalf("relay got %v with %q", got, auth)

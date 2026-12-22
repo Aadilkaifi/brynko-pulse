@@ -35,9 +35,12 @@ type brynko struct {
 	email, whatsapp []string
 }
 
+// The relay writes its messages from subject, headline and note, as pulse words them.
 type relayAlert struct {
 	Alert    alert.Alert `json:"alert"`
 	Subject  string      `json:"subject"`
+	Headline string      `json:"headline"`
+	Note     string      `json:"note,omitempty"`
 	Email    []string    `json:"email"`
 	WhatsApp []string    `json:"whatsapp"`
 }
@@ -46,7 +49,7 @@ func (b *brynko) Send(ctx context.Context, a alert.Alert) error {
 	if b.key == "" {
 		return errors.New("api_key is empty: set its secret in secrets.env")
 	}
-	body, err := json.Marshal(relayAlert{Alert: a, Subject: a.Subject(), Email: nonNil(b.email), WhatsApp: nonNil(b.whatsapp)})
+	body, err := json.Marshal(relayAlert{Alert: a, Subject: a.Subject(), Headline: a.Headline(), Note: a.Note(), Email: nonNil(b.email), WhatsApp: nonNil(b.whatsapp)})
 	if err != nil {
 		return err
 	}
