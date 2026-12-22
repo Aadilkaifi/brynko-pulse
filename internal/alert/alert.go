@@ -55,8 +55,15 @@ type Alert struct {
 // keep it (programs read it); alert messages leave it out.
 const CheckFailedPrefix = "check failed: "
 
-// notKnown stands in for the rule when the check could not run: the rule was not judged.
-const notKnown = "Whether it is working is not known until pulse can check it again."
+// unknownNote stands in for the rule when the check could not run: the rule was not judged,
+// so it says for how long pulse has been unable to look, and that the thing may be fine.
+func (a Alert) unknownNote() string {
+	how := "pulse cannot check it right now"
+	if !a.Since.IsZero() && a.At.After(a.Since) {
+		how = "pulse has not been able to check it for " + Human(a.At.Sub(a.Since))
+	}
+	return how + ", so it may still be working. You will get a message as soon as pulse can check it again."
+}
 
 // unchecked reports whether this alert is about a check that could not run.
 func (a Alert) unchecked() bool {
@@ -174,7 +181,7 @@ func (a Alert) facts() []fact {
 
 func (a Alert) rule() string {
 	if a.unchecked() {
-		return notKnown
+		return a.unknownNote()
 	}
 	if a.Rule != "" {
 		return "Alerts when " + a.Rule + "."

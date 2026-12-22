@@ -29,11 +29,11 @@ func DockerError(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded),
 		errors.As(err, &ne) && ne.Timeout():
-		return &dockerError{"Docker did not answer in time; it may be restarting or busy", err}
+		return &dockerError{"Docker is not responding (it may be restarting or overloaded)", err}
 	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
-		return &dockerError{"pulse is not allowed to use Docker. To allow it, run: sudo pulse install --docker", err}
+		return &dockerError{"pulse is not allowed to use Docker (to allow it, run: sudo pulse install --docker)", err}
 	case errors.Is(err, syscall.ENOENT), errors.Is(err, syscall.ECONNREFUSED):
-		return &dockerError{"Docker is not running (nothing answers at " + DockerSocket + ")", err}
+		return &dockerError{"Docker is not running on this server", err}
 	}
 	return &dockerError{"cannot reach Docker: " + err.Error(), err}
 }

@@ -31,9 +31,9 @@ func TestDockerErrorSaysWhatHappened(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"timeout", &url.Error{Op: "Get", URL: "http://docker/x", Err: timeoutErr{}}, "Docker did not answer in time"},
-		{"deadline", &url.Error{Op: "Get", URL: "http://docker/x", Err: context.DeadlineExceeded}, "Docker did not answer in time"},
-		{"permission", dial(syscall.EACCES), "pulse is not allowed to use Docker. To allow it, run: sudo pulse install --docker"},
+		{"timeout", &url.Error{Op: "Get", URL: "http://docker/x", Err: timeoutErr{}}, "Docker is not responding (it may be restarting or overloaded)"},
+		{"deadline", &url.Error{Op: "Get", URL: "http://docker/x", Err: context.DeadlineExceeded}, "Docker is not responding"},
+		{"permission", dial(syscall.EACCES), "pulse is not allowed to use Docker (to allow it, run: sudo pulse install --docker)"},
 		{"no socket", dial(syscall.ENOENT), "Docker is not running"},
 		{"refused", dial(syscall.ECONNREFUSED), "Docker is not running"},
 		{"other", errors.New("boom"), "cannot reach Docker: boom"},

@@ -67,15 +67,16 @@ func TestACheckThatCouldNotRunReadsAsUnknown(t *testing.T) {
 	at := time.Date(2026, 12, 21, 11, 20, 26, 0, time.UTC)
 	a := Alert{Server: "Control-S", ServerAddress: "103.197.77.67", Monitor: "container-db", MonitorName: "postgres-18-db-1",
 		TypeLabel: "Container", Kind: KindFiring, Severity: "warning", CheckFailed: true,
-		Detail: CheckFailedPrefix + "Docker did not answer in time; it may be restarting or busy",
+		Detail: CheckFailedPrefix + "Docker is not responding (it may be restarting or overloaded)",
 		Rule:   "it is not running", Since: at.Add(-30 * time.Second), At: at}
-	want := "[Cannot check] Control-S: postgres-18-db-1: Docker did not answer in time; it may be restarting or busy"
+	want := "[Cannot check] Control-S: postgres-18-db-1: Docker is not responding (it may be restarting or overloaded)"
 	if got := a.Subject(); got != want {
 		t.Errorf("subject = %q, want %q", got, want)
 	}
 	text, html := a.Text(), a.HTML()
 	for _, s := range []string{text, html} {
-		if !strings.Contains(s, notKnown) {
+		if !strings.Contains(s, "pulse has not been able to check it for 30s, so it may still be working. "+
+			"You will get a message as soon as pulse can check it again.") {
 			t.Errorf("does not say the state is unknown:\n%s", s)
 		}
 		if strings.Contains(s, "Alerts when") || strings.Contains(s, "check failed:") {
@@ -86,9 +87,16 @@ func TestACheckThatCouldNotRunReadsAsUnknown(t *testing.T) {
 		t.Errorf("text:\n%s", text)
 	}
 
-	a.Kind = KindRepeat
-	if got := a.Subject(); !strings.HasPrefix(got, "[Still cannot check] Control-S: postgres-18-db-1: Docker did not") {
+	a.Kind, a.At = KindRepeat, at.Add(15*time.Minute)
+	if got := a.Subject(); !strings.HasPrefix(got, "[Still cannot check] Control-S: postgres-18-db-1: Docker is not responding") {
 		t.Errorf("repeat subject = %q", got)
+	}
+	if !strings.Contains(a.Text(), "not been able to check it for 15m") {
+		t.Errorf("repeat does not say how long:\n%s", a.Text())
+	}
+	a.Since = time.Time{}
+	if !strings.Contains(a.Text(), "pulse cannot check it right now, so it may still be working.") {
+		t.Errorf("without a start time:\n%s", a.Text())
 	}
 
 	back := Alert{Server: "Control-S", Monitor: "container-db", MonitorName: "postgres-18-db-1", Kind: KindResolved,
@@ -107,7 +115,7 @@ func TestARealProblemKeepsItsRule(t *testing.T) {
 	if got := a.Subject(); got != "[Warning] Control-S: postgres-18-db-1: Not running" {
 		t.Errorf("subject = %q", got)
 	}
-	if !strings.Contains(a.Text(), "Alerts when not running.") || strings.Contains(a.Text(), notKnown) {
+	if !strings.Contains(a.Text(), "Alerts when not running.") || strings.Contains(a.Text(), "may still be working") {
 		t.Errorf("text:\n%s", a.Text())
 	}
 }
